@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { MoreHorizontal, Trash2, Edit } from 'lucide-react'
 import { deleteProject, Project } from '@/lib/actions/projects'
+import { unwrap } from '@/lib/action-result'
 import { Button } from '@/components/ui/button'
 import {
     DropdownMenu,
@@ -23,11 +24,11 @@ export function ProjectActions({ project, role }: { project: Project; role: OrgR
         if (!confirm('Êtes-vous sûr de vouloir supprimer ce projet ?')) return
 
         try {
-            await deleteProject(project.id)
+            await deleteProject(project.id).then(unwrap)
             toast.success('Projet supprimé')
             router.push(`/clients/${project.client_id}`)
         } catch (error) {
-            toast.error('Erreur lors de la suppression')
+            toast.error(error instanceof Error ? error.message : 'Erreur lors de la suppression')
         }
     }
 

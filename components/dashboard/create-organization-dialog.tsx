@@ -25,6 +25,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { createOrganization } from '@/lib/actions/organizations'
+import { unwrap } from '@/lib/action-result'
 import { useAppStore } from '@/lib/store/app-store'
 import { toast } from 'sonner'
 
@@ -63,7 +64,7 @@ export function CreateOrganizationDialog({
     async function onSubmit(values: z.infer<typeof formSchema>) {
         setLoading(true)
         try {
-            const organization = await createOrganization(values.name)
+            const organization = await createOrganization(values.name).then(unwrap)
 
             // Mettre à jour le store
             setCurrentOrganization(organization)

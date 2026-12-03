@@ -4,15 +4,17 @@ import { useState, useRef } from 'react'
 import { Upload, X, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { uploadOrganizationLogo } from '@/lib/actions/upload'
+import { unwrap } from '@/lib/action-result'
 import { toast } from 'sonner'
 import { extractDominantColor } from '@/lib/utils/color-extractor'
 
 interface LogoUploadProps {
+    organizationId: string
     currentLogoUrl?: string | null
     onLogoChange: (url: string, color?: string) => void
 }
 
-export function LogoUpload({ currentLogoUrl, onLogoChange }: LogoUploadProps) {
+export function LogoUpload({ organizationId, currentLogoUrl, onLogoChange }: LogoUploadProps) {
     const [preview, setPreview] = useState<string | null>(currentLogoUrl || null)
     const [isUploading, setIsUploading] = useState(false)
     const fileInputRef = useRef<HTMLInputElement>(null)
@@ -33,12 +35,12 @@ export function LogoUpload({ currentLogoUrl, onLogoChange }: LogoUploadProps) {
         try {
             // Extract dominant color
             const dominantColor = await extractDominantColor(file)
-            console.log('Extracted color:', dominantColor)
 
             const formData = new FormData()
             formData.append('file', file)
+            formData.append('organizationId', organizationId)
 
-            const publicUrl = await uploadOrganizationLogo(formData)
+            const publicUrl = await uploadOrganizationLogo(formData).then(unwrap)
             onLogoChange(publicUrl, dominantColor)
             setPreview(publicUrl)
             toast.success('Logo uploadé avec succès')
@@ -91,7 +93,7 @@ export function LogoUpload({ currentLogoUrl, onLogoChange }: LogoUploadProps) {
                     <input
                         ref={fileInputRef}
                         type="file"
-                        accept="image/jpeg,image/png,image/webp,image/svg+xml"
+                        accept="image/jpeg,image/png,image/webp"
                         onChange={handleFileSelect}
                         className="hidden"
                         disabled={isUploading}
@@ -115,7 +117,7 @@ export function LogoUpload({ currentLogoUrl, onLogoChange }: LogoUploadProps) {
                         )}
                     </Button>
                     <p className="text-xs text-muted-foreground mt-2">
-                        JPG, PNG, WebP ou SVG. Max 2 MB.
+                        JPG, PNG ou WebP. Max 2 MB.
                     </p>
                 </div>
             </div>

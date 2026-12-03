@@ -1,63 +1,42 @@
 import crypto from 'crypto'
 
 const ALGORITHM = 'aes-256-gcm'
-const IV_LENGTH = 16 // For AES, this is always 16
-const SALT_LENGTH = 64
-const TAG_LENGTH = 16
+const IV_LENGTH = 16
 
-// Récupérer la clé maître depuis les variables d'environnement
-// En prod, cela doit être défini. En dev, on peut avoir un fallback ou throw.
+// La clé doit être en hexadécimal (64 caractères = 32 octets).
+// Aucune clé de repli : un secret chiffré avec une clé connue n'est pas protégé.
 const getMasterKey = () => {
-    const key = process.env.VAULT_MASTER_KEY
-    if (!key) {
-        if (process.env.NODE_ENV === 'development') {
-            // Clé de développement fixe pour éviter de perdre les secrets à chaque redémarrage si non définie
-            return Buffer.from('0000000000000000000000000000000000000000000000000000000000000000', 'hex')
-        }
-        throw new Error('VAULT_MASTER_KEY is not defined')
+    // Le contrôle porte sur les octets décodés : toute valeur qui fonctionnait
+    // déjà (retour à la ligne, caractère en trop) donne la même clé qu'avant.
+    const key = Buffer.from(process.env.VAULT_MASTER_KEY?.trim() ?? '', 'hex')
+    if (key.length !== 32) {
+        throw new Error('VAULT_MASTER_KEY doit être définie (64 caractères hexadécimaux)')
     }
-    // La clé doit être en hexadécimal (64 chars = 32 bytes)
-    return Buffer.from(key, 'hex')
+    return key
 }
 
+// Format de stockage : IV:AuthTag:Contenu (hexadécimal).
+// L'extension navigateur lit ce format : ne pas le changer sans la mettre à jour.
 export function encrypt(text: string): string {
-    const masterKey = getMasterKey()
     const iv = crypto.randomBytes(IV_LENGTH)
+    const cipher = crypto.createCipheriv(ALGORITHM, getMasterKey(), iv)
 
-    // Création du cipher
-    const cipher = crypto.createCipheriv(ALGORITHM, masterKey, iv)
-
-    // Chiffrement
     let encrypted = cipher.update(text, 'utf8', 'hex')
     encrypted += cipher.final('hex')
 
-    // Récupération du tag d'authentification (GCM)
-    const authTag = cipher.getAuthTag()
-
-    // Format de stockage : IV:AuthTag:EncryptedContent
-    // Tout en hexadécimal pour la simplicité de stockage texte
-    return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`
+    return `${iv.toString('hex')}:${cipher.getAuthTag().toString('hex')}:${encrypted}`
 }
 
 export function decrypt(encryptedText: string): string {
-    const masterKey = getMasterKey()
-
-    // Décomposition
     const parts = encryptedText.split(':')
     if (parts.length !== 3) {
         throw new Error('Invalid encrypted text format')
     }
 
     const [ivHex, authTagHex, contentHex] = parts
+    const decipher = crypto.createDecipheriv(ALGORITHM, getMasterKey(), Buffer.from(ivHex, 'hex'))
+    decipher.setAuthTag(Buffer.from(authTagHex, 'hex'))
 
-    const iv = Buffer.from(ivHex, 'hex')
-    const authTag = Buffer.from(authTagHex, 'hex')
-
-    // Création du decipher
-    const decipher = crypto.createDecipheriv(ALGORITHM, masterKey, iv)
-    decipher.setAuthTag(authTag)
-
-    // Déchiffrement
     let decrypted = decipher.update(contentHex, 'hex', 'utf8')
     decrypted += decipher.final('utf8')
 

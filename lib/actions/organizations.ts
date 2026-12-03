@@ -4,6 +4,9 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 import { requireOrgRole, assertCanUpdateOrg } from '@/lib/rbac'
+import { setOrganizationCookie } from '@/lib/actions/organization-cookie'
+import { orgNameSchema, linksSchema, parseInput } from '@/lib/validation'
+import { runAction, UserError } from '@/lib/action-result'
 
 export async function getUserOrganizations() {
     // 1. Vérification de l'authentification
@@ -13,7 +16,7 @@ export async function getUserOrganizations() {
     } = await supabase.auth.getUser()
 
     if (!user) {
-        throw new Error('Non authentifié')
+        throw new UserError('Non authentifié')
     }
 
     // 2. Récupération des organisations (Admin Client pour contourner RLS)
@@ -35,7 +38,7 @@ export async function getUserOrganizations() {
 
     if (error) {
         console.error('Error fetching organizations:', error)
-        throw new Error('Erreur lors de la récupération des organisations')
+        throw new UserError('Erreur lors de la récupération des organisations')
     }
 
     // Transformer les données pour avoir un format plus simple
@@ -51,7 +54,11 @@ export async function getUserOrganizations() {
     return organizations
 }
 
-export async function createOrganization(name: string) {
+export async function createOrganization(...args: Parameters<typeof createOrganizationImpl>) {
+    return runAction(() => createOrganizationImpl(...args))
+}
+
+async function createOrganizationImpl(name: string) {
     // 1. Vérification de l'authentification
     const supabase = await createClient()
     const {
@@ -59,22 +66,23 @@ export async function createOrganization(name: string) {
     } = await supabase.auth.getUser()
 
     if (!user) {
-        throw new Error('Non authentifié')
+        throw new UserError('Non authentifié')
     }
 
     // 2. Créer le slug à partir du nom
-    const slug = name
+    name = parseInput(orgNameSchema, name)
+    const baseSlug = name
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '') // Retirer les accents
         .replace(/[^a-z0-9]+/g, '-') // Remplacer les caractères spéciaux par des tirets
-        .replace(/^-+|-+$/g, '') // Retirer les tirets au début et à la fin
+        .replace(/^-+|-+$/g, '') || 'organisation'
 
     // 3. Création (Admin Client pour contourner RLS)
     const adminClient = createAdminClient() as any
 
-    // Créer l'organisation
-    const { data: organization, error: orgError } = await adminClient
+    // Créer l'organisation (avec un suffixe si le slug est déjà pris)
+    const insertOrganization = (slug: string) => adminClient
         .from('organizations')
         .insert({
             name,
@@ -84,9 +92,15 @@ export async function createOrganization(name: string) {
         .select()
         .single()
 
+    let { data: organization, error: orgError } = await insertOrganization(baseSlug)
+    if (orgError?.code === '23505') {
+        const suffix = crypto.randomUUID().slice(0, 6)
+        ;({ data: organization, error: orgError } = await insertOrganization(`${baseSlug}-${suffix}`))
+    }
+
     if (orgError) {
         console.error('Error creating organization:', orgError)
-        throw new Error('Erreur lors de la création de l\'organisation')
+        throw new UserError('Erreur lors de la création de l\'organisation')
     }
 
     // Ajouter l'utilisateur comme admin de l'organisation
@@ -106,6 +120,9 @@ export async function createOrganization(name: string) {
             console.error('Error adding user to organization:', memberError)
         }
     }
+
+    // La nouvelle organisation devient l'organisation active
+    await setOrganizationCookie(organization.id)
 
     revalidatePath('/', 'layout')
     return {
@@ -142,7 +159,7 @@ export async function getOrganization(organizationId: string): Promise<Organizat
 
     if (error) {
         console.error('Error fetching organization:', error)
-        throw new Error('Organisation introuvable')
+        throw new UserError('Organisation introuvable')
     }
 
     return data
@@ -152,15 +169,20 @@ export async function getOrganization(organizationId: string): Promise<Organizat
 
 // ...
 
-export async function updateOrganization(
+export async function updateOrganization(...args: Parameters<typeof updateOrganizationImpl>) {
+    return runAction(() => updateOrganizationImpl(...args))
+}
+
+async function updateOrganizationImpl(
     organizationId: string,
+    // Un champ absent est inchangé, un champ à null est effacé
     data: {
         name: string
-        logo_url?: string
-        brand_color?: string
-        description?: string
+        logo_url?: string | null
+        brand_color?: string | null
+        description?: string | null
         links?: { label: string; url: string }[]
-        drive_folder_url?: string
+        drive_folder_url?: string | null
     }
 ) {
     // 1. Vérification du rôle : admin requis
@@ -173,11 +195,11 @@ export async function updateOrganization(
     const { error, data: updateData } = await adminClient
         .from('organizations')
         .update({
-            name: data.name,
+            name: parseInput(orgNameSchema, data.name),
             logo_url: data.logo_url,
             brand_color: data.brand_color,
             description: data.description,
-            links: data.links,
+            links: data.links === undefined ? undefined : parseInput(linksSchema, data.links),
             drive_folder_url: data.drive_folder_url,
         })
         .eq('id', organizationId)
@@ -185,7 +207,7 @@ export async function updateOrganization(
 
     if (error) {
         console.error('Supabase error details:', JSON.stringify(error, null, 2))
-        throw new Error(`Erreur lors de la mise à jour: ${error.message}`)
+        throw new UserError('Erreur lors de la mise à jour de l\'organisation')
     }
 
     revalidatePath('/organization')

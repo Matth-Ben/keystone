@@ -12,8 +12,10 @@ import {
   Folder,
 } from "lucide-react";
 import { Secret, SecretType, deleteSecret } from "@/lib/actions/secrets";
+import { unwrap } from "@/lib/action-result";
 import { CreateSecretDialog } from "./create-secret-dialog";
 import { SecretDetailPanel } from "./secret-detail-panel";
+import { SecretQuickActions } from "./secret-quick-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -34,6 +36,7 @@ import type { OrgRole } from "@/lib/rbac";
 interface SecretListProps {
   secrets: (Secret & { clients?: { name: string } | null })[];
   clientId?: string;
+  clientOrganizationId?: string;
   role?: OrgRole;
 }
 
@@ -58,6 +61,7 @@ export const TYPE_LABELS: Record<SecretType, string> = {
 export function SecretList({
   secrets,
   clientId,
+  clientOrganizationId,
   role = "restricted",
 }: SecretListProps) {
   const canWrite = role !== "restricted";
@@ -70,9 +74,11 @@ export function SecretList({
   const [secretToDelete, setSecretToDelete] = useState<Secret | undefined>(
     undefined,
   );
-  const [selectedSecret, setSelectedSecret] = useState<
-    (Secret & { clients?: { name: string } | null }) | null
-  >(null);
+  // On retient l'identifiant : le détail suit les données rafraîchies
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedSecret = secrets.find((s) => s.id === selectedId) ?? null;
+  const setSelectedSecret = (secret: Secret | null) =>
+    setSelectedId(secret?.id ?? null);
 
   const filteredSecrets = secrets.filter((secret) => {
     const terms = search
@@ -93,6 +99,7 @@ export function SecretList({
       secret.url,
       secret.notes,
       typeLabel,
+      ...(secret.tags || []),
     ]
       .filter(Boolean)
       .join(" ")
@@ -104,16 +111,13 @@ export function SecretList({
   const handleDelete = async () => {
     if (!secretToDelete) return;
     try {
-      await deleteSecret(
-        secretToDelete.id,
-        clientId || secretToDelete.client_id,
-      );
+      await deleteSecret(secretToDelete.id).then(unwrap);
       toast.success("Secret supprimé");
-      if (selectedSecret?.id === secretToDelete.id) {
+      if (selectedId === secretToDelete.id) {
         setSelectedSecret(null);
       }
       setSecretToDelete(undefined);
-    } catch (error) {
+    } catch {
       toast.error("Erreur lors de la suppression");
     }
   };
@@ -146,7 +150,8 @@ export function SecretList({
       <div
         className={cn(
           "flex-1 space-y-6 transition-all",
-          selectedSecret && "max-w-[calc(100%-400px)]",
+          "min-w-0",
+          selectedSecret && "lg:max-w-[calc(100%-400px)]",
         )}
       >
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -211,7 +216,7 @@ export function SecretList({
                       : "hover:shadow-md hover:border-primary/20",
                   )}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <div
                       className={cn(
                         "rounded-lg p-2",
@@ -229,13 +234,14 @@ export function SecretList({
                           — {secret.clients.name}
                         </span>
                       )}
-                      {!clientId && !secret.clients?.name && (
+                      {!clientId && !secret.organization_id && (
                         <span className="text-sm text-muted-foreground/60 italic">
                           — Personnel
                         </span>
                       )}
                     </div>
                   </div>
+                  <SecretQuickActions secret={secret} canReveal={role !== "restricted"} />
                 </div>
               );
             })}
@@ -244,7 +250,7 @@ export function SecretList({
       </div>
 
       {selectedSecret && (
-        <div className="w-[400px] shrink-0 rounded-lg border bg-card overflow-hidden max-h-max sticky top-0">
+        <div className="fixed inset-0 z-40 overflow-y-auto bg-card lg:sticky lg:inset-auto lg:top-0 lg:z-auto lg:w-[400px] lg:shrink-0 lg:self-start lg:rounded-lg lg:border lg:max-h-[calc(100vh-7rem)]">
           <SecretDetailPanel
             secret={selectedSecret}
             onClose={handleClosePanel}
@@ -260,6 +266,7 @@ export function SecretList({
         open={isCreateOpen}
         onOpenChange={setIsCreateOpen}
         clientId={clientId}
+        clientOrganizationId={clientOrganizationId}
         secretToEdit={secretToEdit}
       />
 

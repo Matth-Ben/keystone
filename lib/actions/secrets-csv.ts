@@ -3,7 +3,9 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { encrypt, decrypt } from '@/lib/vault'
-import { requireOrgRole, assertCanWrite, assertCanRevealSecrets } from '@/lib/rbac'
+import { requireOrgRole, assertCanImportExport } from '@/lib/rbac'
+import { parseCsv, unprotectCell } from '@/lib/utils/csv'
+import { secretSchema } from '@/lib/validation'
 import { revalidatePath } from 'next/cache'
 import type { SecretType } from './secrets'
 
@@ -45,7 +47,7 @@ export async function exportSecretsToCsv(organizationId: string): Promise<Export
     // 1. Vérification de l'authentification et du rôle
     try {
         const { role } = await requireOrgRole(organizationId)
-        assertCanRevealSecrets(role)
+        assertCanImportExport(role)
     } catch (e) {
         return { success: false, data: [], error: 'Permissions insuffisantes pour exporter les secrets' }
     }
@@ -103,52 +105,6 @@ export async function exportSecretsToCsv(organizationId: string): Promise<Export
 }
 
 /**
- * Parse une chaîne CSV en lignes
- */
-function parseCsvLine(line: string): string[] {
-    const result: string[] = []
-    let current = ''
-    let inQuotes = false
-
-    for (let i = 0; i < line.length; i++) {
-        const char = line[i]
-
-        if (char === '"') {
-            if (inQuotes && line[i + 1] === '"') {
-                current += '"'
-                i++
-            } else {
-                inQuotes = !inQuotes
-            }
-        } else if (char === ',' && !inQuotes) {
-            result.push(current.trim())
-            current = ''
-        } else {
-            current += char
-        }
-    }
-
-    result.push(current.trim())
-    return result
-}
-
-/**
- * Parse le contenu CSV complet
- */
-function parseCsv(content: string): { headers: string[], rows: string[][] } {
-    const lines = content.split(/\r?\n/).filter(line => line.trim() !== '')
-
-    if (lines.length === 0) {
-        return { headers: [], rows: [] }
-    }
-
-    const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase().trim())
-    const rows = lines.slice(1).map(line => parseCsvLine(line))
-
-    return { headers, rows }
-}
-
-/**
  * Valide et transforme les données CSV avant import
  */
 export async function validateCsvData(
@@ -164,12 +120,18 @@ export async function validateCsvData(
 
     try {
         const { role } = await requireOrgRole(organizationId)
-        assertCanWrite(role)
+        assertCanImportExport(role)
     } catch {
         return { valid: false, rows: [], errors: ['Permissions insuffisantes'] }
     }
 
-    const { headers, rows } = parseCsv(csvContent)
+    let parsed: ReturnType<typeof parseCsv>
+    try {
+        parsed = parseCsv(csvContent)
+    } catch (e) {
+        return { valid: false, rows: [], errors: [(e as Error).message] }
+    }
+    const { headers, rows } = parsed
 
     // Vérification des colonnes requises (client_name est maintenant optionnel)
     const requiredHeaders = ['type', 'title', 'password']
@@ -206,7 +168,7 @@ export async function validateCsvData(
 
         const getValue = (key: keyof typeof colIndex): string => {
             const idx = colIndex[key]
-            return idx >= 0 && idx < row.length ? row[idx] : ''
+            return idx >= 0 && idx < row.length ? unprotectCell(row[idx]) : ''
         }
 
         const clientName = getValue('client_name')
@@ -276,7 +238,7 @@ export async function importSecretsFromCsv(
 
     try {
         const { role } = await requireOrgRole(organizationId)
-        assertCanWrite(role)
+        assertCanImportExport(role)
     } catch {
         return { success: false, imported: 0, errors: ['Permissions insuffisantes'], created_clients: [] }
     }
@@ -367,6 +329,24 @@ export async function importSecretsFromCsv(
             title: row.title,
             encrypted_password: encryptedPassword,
             created_by: user.id
+        }
+
+        // Les lignes reviennent du navigateur : on les revalide ici
+        const checked = secretSchema.safeParse({
+            type: row.type,
+            title: row.title,
+            password: row.password,
+            username: row.username,
+            host: row.host,
+            port: row.port ? parseInt(row.port, 10) : null,
+            url: row.url,
+            db_name: row.db_name,
+            tags: tags ?? [],
+            notes: row.notes,
+        })
+        if (!checked.success) {
+            errors.push(`Ligne ${lineNum}: ${checked.error.issues[0].path.join('.')} invalide`)
+            continue
         }
 
         // Ajouter les champs optionnels seulement s'ils ont une valeur

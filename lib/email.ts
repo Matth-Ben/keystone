@@ -25,6 +25,11 @@ export async function sendInvitationEmail({
   inviteUrl: string;
 }) {
   const roleLabel = ROLE_LABELS[role] ?? role;
+  // Le nom vient d'un utilisateur : il est échappé avant d'entrer dans le HTML
+  const safeOrgName = orgName.replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
+  );
 
   const { error } = await resend.emails.send({
     from: FROM,
@@ -40,9 +45,9 @@ export async function sendInvitationEmail({
       <h1 style="color: #ffffff; margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.5px;">Keystone</h1>
     </div>
     <div style="padding: 32px;">
-      <h2 style="margin: 0 0 8px; font-size: 22px; color: #0f172a;">Invitation à rejoindre ${orgName}</h2>
+      <h2 style="margin: 0 0 8px; font-size: 22px; color: #0f172a;">Invitation à rejoindre ${safeOrgName}</h2>
       <p style="color: #64748b; margin: 0 0 24px; font-size: 15px; line-height: 1.6;">
-        Vous avez été invité à rejoindre l'organisation <strong>${orgName}</strong> en tant que <strong>${roleLabel}</strong>.
+        Vous avez été invité à rejoindre l'organisation <strong>${safeOrgName}</strong> en tant que <strong>${roleLabel}</strong>.
       </p>
       <a href="${inviteUrl}" style="display: inline-block; background: #0f172a; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-size: 15px; font-weight: 600;">
         Accepter l'invitation

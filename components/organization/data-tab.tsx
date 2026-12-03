@@ -97,7 +97,7 @@ export function DataTab({ organizationId, isAdmin }: DataTabProps) {
                             <tbody className="text-muted-foreground">
                                 <tr className="border-b">
                                     <td className="py-2 px-3 font-mono text-xs">client_name</td>
-                                    <td className="py-2 px-3">Oui</td>
+                                    <td className="py-2 px-3">Non</td>
                                     <td className="py-2 px-3">Nom du client (sera créé si inexistant)</td>
                                 </tr>
                                 <tr className="border-b">

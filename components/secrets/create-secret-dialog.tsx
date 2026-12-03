@@ -46,7 +46,9 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
-import { createSecret, updateSecret, revealSecret, Secret, SecretType } from '@/lib/actions/secrets'
+import { createSecret, updateSecret, Secret, SecretType } from '@/lib/actions/secrets'
+import { unwrap } from '@/lib/action-result'
+import type { SecretFolder } from '@/lib/actions/folders'
 import { getClients, Client } from '@/lib/actions/clients'
 import { getUserOrganizations } from '@/lib/actions/organizations'
 import { useAppStore } from '@/lib/store/app-store'
@@ -60,6 +62,7 @@ interface UserOrganization {
 }
 import { CreateClientDialog } from '@/components/clients/create-client-dialog'
 import { cn } from '@/lib/utils'
+import { generatePassword } from '@/lib/utils/password'
 
 const formSchema = z.object({
     organization_id: z.string().optional(),
@@ -73,9 +76,16 @@ const formSchema = z.object({
     url: z.string().optional(),
     db_name: z.string().optional(),
     notes: z.string().optional(),
+    folder_id: z.string().optional(),
+    tags: z.string().optional(),
 })
 
+const parseTags = (value?: string) =>
+    [...new Set((value || '').split(',').map((t) => t.trim()).filter(Boolean))]
+
 interface CreateSecretDialogProps {
+    folders?: SecretFolder[]
+    clientOrganizationId?: string
     open: boolean
     onOpenChange: (open: boolean) => void
     clientId?: string
@@ -86,14 +96,14 @@ export function CreateSecretDialog({
     open,
     onOpenChange,
     clientId,
-    secretToEdit
+    secretToEdit,
+    folders,
+    clientOrganizationId
 }: CreateSecretDialogProps) {
     const isEdit = !!secretToEdit
     const { currentOrganization } = useAppStore()
 
-    // eslint-disable-next-line
     const [showPassword, setShowPassword] = useState(false)
-    const [isLoadingPassword, setIsLoadingPassword] = useState(false)
     const [organizations, setOrganizations] = useState<UserOrganization[]>([])
     const [loadingOrganizations, setLoadingOrganizations] = useState(false)
     const [clients, setClients] = useState<Client[]>([])
@@ -116,6 +126,8 @@ export function CreateSecretDialog({
             url: '',
             db_name: '',
             notes: '',
+            folder_id: '',
+            tags: '',
         },
     })
 
@@ -176,17 +188,26 @@ export function CreateSecretDialog({
         }
     }, [open, clientId, currentOrganization, selectedOrgId])
 
-    // Reset client_id quand l'organisation change (en mode "Tous mes secrets")
-    useEffect(() => {
-        if (!currentOrganization && selectedOrgId !== undefined) {
+    // Le client et le dossier dépendent de l'organisation choisie par l'utilisateur
+    const selectOrganization = (organizationId: string) => {
+        if (organizationId !== form.getValues('organization_id')) {
             form.setValue('client_id', '')
+            form.setValue('folder_id', '')
         }
-    }, [selectedOrgId, currentOrganization, form])
+        form.setValue('organization_id', organizationId)
+        setOrgPopoverOpen(false)
+    }
+
+    // L'organisation d'un secret existant ne change pas
+    // Depuis une fiche client, c'est l'organisation du client qui fait foi
+    const targetOrgId = secretToEdit
+        ? secretToEdit.organization_id
+        : clientOrganizationId || currentOrganization?.id || selectedOrgId || null
+    const availableFolders = (folders || []).filter((f) => f.organization_id === targetOrgId)
 
     useEffect(() => {
         if (open) {
             setShowPassword(false)
-            setIsLoadingPassword(false)
 
             // Reset de base
             form.reset({
@@ -201,31 +222,18 @@ export function CreateSecretDialog({
                 url: secretToEdit?.url || '',
                 db_name: secretToEdit?.db_name || '',
                 notes: secretToEdit?.notes || '',
+                folder_id: secretToEdit?.folder_id || '',
+                tags: secretToEdit?.tags?.join(', ') || '',
             })
-
-            // Si édition, on charge le mot de passe
-            if (secretToEdit) {
-                setIsLoadingPassword(true)
-                revealSecret(secretToEdit.id)
-                    .then((clearPassword) => {
-                        form.setValue('password', clearPassword)
-                    })
-                    .catch(() => {
-                        toast.error("Erreur lors du chargement du mot de passe")
-                    })
-                    .finally(() => {
-                        setIsLoadingPassword(false)
-                    })
-            }
         }
     }, [open, secretToEdit, form, clientId])
 
     async function onSubmit(values: z.infer<typeof formSchema>) {
         try {
-            // Organisation : soit celle du contexte, soit celle sélectionnée dans le formulaire
-            const finalOrgId = currentOrganization?.id || values.organization_id || null
+            const finalOrgId = targetOrgId
             // Client uniquement si une organisation est sélectionnée
             const finalClientId = finalOrgId ? (clientId || values.client_id || null) : null
+            // En modification, null efface le champ ; en création il reste vide
 
             if (!isEdit && !values.password) {
                 form.setError('password', { message: 'Le mot de passe est requis' })
@@ -237,22 +245,23 @@ export function CreateSecretDialog({
                 client_id: finalClientId,
                 type: values.type as SecretType,
                 title: values.title,
-                password: values.password,
-                username: values.username || undefined,
-                host: values.host || undefined,
-                port: values.port ? parseInt(values.port, 10) : undefined,
-                url: values.url || undefined,
-                db_name: values.db_name || undefined,
-                notes: values.notes || undefined,
+                password: values.password || undefined,
+                username: values.username || null,
+                host: values.host || null,
+                port: values.port ? parseInt(values.port, 10) : null,
+                url: values.url || null,
+                db_name: values.db_name || null,
+                notes: values.notes || null,
+                tags: parseTags(values.tags),
+                // Dossier inchangé si le sélecteur n'est pas proposé
+                folder_id: folders ? values.folder_id || null : undefined,
             }
 
-            if (isEdit) {
-                // @ts-ignore
-                await updateSecret(secretToEdit.id, data, finalClientId)
+            if (secretToEdit) {
+                await updateSecret(secretToEdit.id, data).then(unwrap)
                 toast.success('Secret modifié')
             } else {
-                // @ts-ignore
-                await createSecret(data)
+                await createSecret(data).then(unwrap)
                 toast.success(finalOrgId ? 'Secret créé' : 'Secret personnel créé')
             }
             onOpenChange(false)
@@ -261,14 +270,8 @@ export function CreateSecretDialog({
         }
     }
 
-    const generatePassword = (onChange: (value: string) => void) => {
-        const length = 24
-        const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+-=[]{}|;:,.<>?"
-        let retVal = ""
-        for (let i = 0, n = charset.length; i < length; ++i) {
-            retVal += charset.charAt(Math.floor(Math.random() * n))
-        }
-        onChange(retVal)
+    const handleGeneratePassword = (onChange: (value: string) => void) => {
+        onChange(generatePassword())
         setShowPassword(true)
         toast.success('Mot de passe généré')
     }
@@ -291,7 +294,7 @@ export function CreateSecretDialog({
                     <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
 
                         {/* Sélection de l'organisation si on est en mode "Tous mes secrets" */}
-                        {!currentOrganization && (
+                        {!currentOrganization && !isEdit && !clientOrganizationId && (
                             <div className="space-y-2">
                                 <FormField
                                     control={form.control}
@@ -335,8 +338,7 @@ export function CreateSecretDialog({
                                                                 <CommandItem
                                                                     value="personnel"
                                                                     onSelect={() => {
-                                                                        form.setValue("organization_id", "")
-                                                                        setOrgPopoverOpen(false)
+                                                                        selectOrganization("")
                                                                     }}
                                                                     className="cursor-pointer"
                                                                 >
@@ -353,8 +355,7 @@ export function CreateSecretDialog({
                                                                         value={org.name}
                                                                         key={org.id}
                                                                         onSelect={() => {
-                                                                            form.setValue("organization_id", org.id)
-                                                                            setOrgPopoverOpen(false)
+                                                                            selectOrganization(org.id)
                                                                         }}
                                                                         className="cursor-pointer"
                                                                     >
@@ -395,7 +396,7 @@ export function CreateSecretDialog({
                         )}
 
                         {/* Sélection du client si organisation sélectionnée et non fourni */}
-                        {(currentOrganization || selectedOrgId) && !clientId && (
+                        {targetOrgId && !clientId && (
                             <div className="space-y-2">
                                 <FormField
                                     control={form.control}
@@ -448,9 +449,9 @@ export function CreateSecretDialog({
                                                                         />
                                                                         <div className="flex items-center gap-2">
                                                                             <div className="flex h-5 w-5 items-center justify-center rounded bg-primary/10 text-xs font-semibold overflow-hidden">
-                                                                                {client.logo ? (
+                                                                                {client.logo_url ? (
                                                                                     <img
-                                                                                        src={client.logo}
+                                                                                        src={client.logo_url}
                                                                                         alt={client.name}
                                                                                         className="h-full w-full object-cover"
                                                                                     />
@@ -617,7 +618,7 @@ export function CreateSecretDialog({
                                 <FormItem>
                                     <FormLabel>
                                         {type === 'api' ? 'Clé API / Token' : type === 'ssh' ? 'Mot de passe / Clé privée' : 'Mot de passe'}
-                                        {isEdit ? ' (Chargement...)' : ' *'}
+                                        {isEdit ? ' (laisser vide pour conserver)' : ' *'}
                                     </FormLabel>
                                     <div className="flex gap-2">
                                         <div className="relative flex-1">
@@ -625,40 +626,34 @@ export function CreateSecretDialog({
                                                 <div className="relative">
                                                     <Input
                                                         type={showPassword ? "text" : "password"}
-                                                        placeholder={isLoadingPassword ? "Chargement..." : "••••••••"}
+                                                        placeholder="••••••••"
+                                                        autoComplete="new-password"
                                                         {...field}
-                                                        disabled={isLoadingPassword}
                                                         className="pr-10"
                                                     />
-                                                    {isLoadingPassword && (
-                                                        <div className="absolute right-3 top-2.5">
-                                                            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                                                        </div>
-                                                    )}
                                                 </div>
                                             </FormControl>
-                                            {!isLoadingPassword && (
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
-                                                    onClick={() => setShowPassword(!showPassword)}
-                                                    tabIndex={-1}
-                                                >
-                                                    {showPassword ? (
-                                                        <EyeOff className="h-4 w-4 text-muted-foreground" />
-                                                    ) : (
-                                                        <Eye className="h-4 w-4 text-muted-foreground" />
-                                                    )}
-                                                </Button>
-                                            )}
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
+                                                onClick={() => setShowPassword(!showPassword)}
+                                                aria-label={showPassword ? 'Masquer' : 'Afficher'}
+                                                tabIndex={-1}
+                                            >
+                                                {showPassword ? (
+                                                    <EyeOff className="h-4 w-4 text-muted-foreground" />
+                                                ) : (
+                                                    <Eye className="h-4 w-4 text-muted-foreground" />
+                                                )}
+                                            </Button>
                                         </div>
 
                                         <Button
                                             type="button"
                                             variant="outline"
-                                            onClick={() => generatePassword(field.onChange)}
+                                            onClick={() => handleGeneratePassword(field.onChange)}
                                             title="Générer un mot de passe sécurisé"
                                         >
                                             <Wand2 className="mr-2 h-4 w-4" />
@@ -669,6 +664,48 @@ export function CreateSecretDialog({
                                 </FormItem>
                             )}
                         />
+
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            {availableFolders.length > 0 && (
+                                <FormField
+                                    control={form.control}
+                                    name="folder_id"
+                                    render={({ field }) => (
+                                        <FormItem>
+                                            <FormLabel>Dossier</FormLabel>
+                                            <Select
+                                                value={field.value || 'none'}
+                                                onValueChange={(v) => field.onChange(v === 'none' ? '' : v)}
+                                            >
+                                                <FormControl>
+                                                    <SelectTrigger className="w-full">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                </FormControl>
+                                                <SelectContent>
+                                                    <SelectItem value="none">Aucun</SelectItem>
+                                                    {availableFolders.map((f) => (
+                                                        <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </FormItem>
+                                    )}
+                                />
+                            )}
+                            <FormField
+                                control={form.control}
+                                name="tags"
+                                render={({ field }) => (
+                                    <FormItem>
+                                        <FormLabel>Tags <span className="text-muted-foreground font-normal">(séparés par des virgules)</span></FormLabel>
+                                        <FormControl>
+                                            <Input placeholder="prod, client" {...field} />
+                                        </FormControl>
+                                    </FormItem>
+                                )}
+                            />
+                        </div>
 
                         <FormField
                             control={form.control}
@@ -685,7 +722,7 @@ export function CreateSecretDialog({
                         />
 
                         <DialogFooter>
-                            <Button type="submit" disabled={form.formState.isSubmitting || isLoadingPassword || (loadingClients && !clientId)}>
+                            <Button type="submit" disabled={form.formState.isSubmitting || (loadingClients && !clientId)}>
                                 {form.formState.isSubmitting ? 'Enregistrement...' : (isEdit ? 'Mettre à jour' : 'Créer')}
                             </Button>
                         </DialogFooter>
@@ -696,7 +733,7 @@ export function CreateSecretDialog({
                     open={createClientOpen}
                     onOpenChange={setCreateClientOpen}
                     onClientCreated={handleClientCreated}
-                    organizationId={selectedOrgId || undefined}
+                    organizationId={targetOrgId || undefined}
                 />
             </DialogContent>
         </Dialog>

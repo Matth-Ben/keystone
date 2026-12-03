@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { Plus } from 'lucide-react'
 import { createProject } from '@/lib/actions/projects'
+import { unwrap } from '@/lib/action-result'
 import { Button } from '@/components/ui/button'
 import {
     Dialog,
@@ -64,9 +65,8 @@ export function CreateProjectDialog({
         try {
             await createProject({
                 name: values.name,
-                description: values.description || undefined,
                 clientId: clientId,
-            })
+            }).then(unwrap)
 
             toast.success('Projet créé avec succès')
             onOpenChange?.(false)

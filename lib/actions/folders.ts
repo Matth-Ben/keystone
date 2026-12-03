@@ -4,6 +4,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 import { requireOrgRole, assertCanWrite, assertCanDelete } from '@/lib/rbac'
+import { assertSecretLinks } from '@/lib/access'
+import { runAction, UserError } from '@/lib/action-result'
 
 export interface SecretFolder {
     id: string
@@ -48,7 +50,7 @@ export async function getFolders(organizationId: string): Promise<SecretFolder[]
 
     if (error) {
         console.error('Error fetching folders:', error)
-        throw new Error('Erreur lors du chargement des dossiers')
+        throw new UserError('Erreur lors du chargement des dossiers')
     }
 
     return data as SecretFolder[]
@@ -60,7 +62,7 @@ export async function getFolders(organizationId: string): Promise<SecretFolder[]
 export async function getPersonalFolders(): Promise<SecretFolder[]> {
     const supabase = await createClient() as any
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     const adminClient = createAdminClient() as any
 
@@ -74,7 +76,7 @@ export async function getPersonalFolders(): Promise<SecretFolder[]> {
 
     if (error) {
         console.error('Error fetching personal folders:', error)
-        throw new Error('Erreur lors du chargement des dossiers')
+        throw new UserError('Erreur lors du chargement des dossiers')
     }
 
     return data as SecretFolder[]
@@ -86,7 +88,7 @@ export async function getPersonalFolders(): Promise<SecretFolder[]> {
 export async function getAllUserFolders(): Promise<SecretFolder[]> {
     const supabase = await createClient() as any
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     const adminClient = createAdminClient() as any
 
@@ -130,11 +132,15 @@ export async function getAllUserFolders(): Promise<SecretFolder[]> {
 /**
  * Create a new folder (organization or personal)
  */
-export async function createFolder(data: CreateFolderData): Promise<SecretFolder> {
+export async function createFolder(...args: Parameters<typeof createFolderImpl>) {
+    return runAction(() => createFolderImpl(...args))
+}
+
+async function createFolderImpl(data: CreateFolderData): Promise<SecretFolder> {
     // 1. Auth + role check
     const supabase = await createClient() as any
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     const isPersonal = !data.organizationId
 
@@ -178,10 +184,10 @@ export async function createFolder(data: CreateFolderData): Promise<SecretFolder
 
     if (error) {
         if (error.code === '23505') {
-            throw new Error('Un dossier avec ce nom existe déjà')
+            throw new UserError('Un dossier avec ce nom existe déjà')
         }
         console.error('Error creating folder:', error)
-        throw new Error('Erreur lors de la création du dossier')
+        throw new UserError('Erreur lors de la création du dossier')
     }
 
     revalidatePath('/secrets')
@@ -191,11 +197,15 @@ export async function createFolder(data: CreateFolderData): Promise<SecretFolder
 /**
  * Update a folder
  */
-export async function updateFolder(folderId: string, data: UpdateFolderData): Promise<void> {
+export async function updateFolder(...args: Parameters<typeof updateFolderImpl>) {
+    return runAction(() => updateFolderImpl(...args))
+}
+
+async function updateFolderImpl(folderId: string, data: UpdateFolderData): Promise<void> {
     // 1. Auth
     const supabase = await createClient() as any
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     // 2. Get folder to find org
     const adminClient = createAdminClient() as any
@@ -207,7 +217,7 @@ export async function updateFolder(folderId: string, data: UpdateFolderData): Pr
         .single()
 
     if (fetchError || !folder) {
-        throw new Error('Dossier introuvable')
+        throw new UserError('Dossier introuvable')
     }
 
     // 3. Role check
@@ -218,7 +228,7 @@ export async function updateFolder(folderId: string, data: UpdateFolderData): Pr
     } else {
         // Personal folder - check ownership
         if (folder.created_by !== user.id) {
-            throw new Error('Accès non autorisé')
+            throw new UserError('Accès non autorisé')
         }
     }
 
@@ -238,10 +248,10 @@ export async function updateFolder(folderId: string, data: UpdateFolderData): Pr
 
     if (error) {
         if (error.code === '23505') {
-            throw new Error('Un dossier avec ce nom existe déjà')
+            throw new UserError('Un dossier avec ce nom existe déjà')
         }
         console.error('Error updating folder:', error)
-        throw new Error('Erreur lors de la modification du dossier')
+        throw new UserError('Erreur lors de la modification du dossier')
     }
 
     revalidatePath('/secrets')
@@ -250,11 +260,15 @@ export async function updateFolder(folderId: string, data: UpdateFolderData): Pr
 /**
  * Delete a folder (secrets become unfiled)
  */
-export async function deleteFolder(folderId: string): Promise<void> {
+export async function deleteFolder(...args: Parameters<typeof deleteFolderImpl>) {
+    return runAction(() => deleteFolderImpl(...args))
+}
+
+async function deleteFolderImpl(folderId: string): Promise<void> {
     // 1. Auth
     const supabase = await createClient() as any
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     // 2. Get folder to find org
     const adminClient = createAdminClient() as any
@@ -266,7 +280,7 @@ export async function deleteFolder(folderId: string): Promise<void> {
         .single()
 
     if (fetchError || !folder) {
-        throw new Error('Dossier introuvable')
+        throw new UserError('Dossier introuvable')
     }
 
     // 3. Role check
@@ -277,7 +291,7 @@ export async function deleteFolder(folderId: string): Promise<void> {
     } else {
         // Personal folder - check ownership
         if (folder.created_by !== user.id) {
-            throw new Error('Accès non autorisé')
+            throw new UserError('Accès non autorisé')
         }
     }
 
@@ -295,7 +309,7 @@ export async function deleteFolder(folderId: string): Promise<void> {
 
     if (error) {
         console.error('Error deleting folder:', error)
-        throw new Error('Erreur lors de la suppression du dossier')
+        throw new UserError('Erreur lors de la suppression du dossier')
     }
 
     revalidatePath('/secrets')
@@ -304,10 +318,14 @@ export async function deleteFolder(folderId: string): Promise<void> {
 /**
  * Move a secret to a folder (or remove from folder if folderId is null)
  */
-export async function moveSecretToFolder(secretId: string, folderId: string | null): Promise<void> {
+export async function moveSecretToFolder(...args: Parameters<typeof moveSecretToFolderImpl>) {
+    return runAction(() => moveSecretToFolderImpl(...args))
+}
+
+async function moveSecretToFolderImpl(secretId: string, folderId: string | null): Promise<void> {
     const supabase = await createClient() as any
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     const adminClient = createAdminClient() as any
 
@@ -319,7 +337,7 @@ export async function moveSecretToFolder(secretId: string, folderId: string | nu
         .single()
 
     if (secretError || !secret) {
-        throw new Error('Secret introuvable')
+        throw new UserError('Secret introuvable')
     }
 
     // 2. Check access
@@ -328,7 +346,7 @@ export async function moveSecretToFolder(secretId: string, folderId: string | nu
     if (isPersonalSecret) {
         // Personal secret - only creator can move
         if (secret.created_by !== user.id) {
-            throw new Error('Accès non autorisé')
+            throw new UserError('Accès non autorisé')
         }
     } else {
         // Org secret - verify role
@@ -345,18 +363,18 @@ export async function moveSecretToFolder(secretId: string, folderId: string | nu
             .single()
 
         if (folderError || !folder) {
-            throw new Error('Dossier introuvable')
+            throw new UserError('Dossier introuvable')
         }
 
         if (isPersonalSecret) {
             // Personal secret can only go into personal folder owned by same user
             if (folder.organization_id !== null || folder.created_by !== user.id) {
-                throw new Error('Ce dossier n\'est pas accessible')
+                throw new UserError('Ce dossier n\'est pas accessible')
             }
         } else {
             // Org secret can only go into org folder of same org
             if (folder.organization_id !== secret.organization_id) {
-                throw new Error('Le dossier doit appartenir à la même organisation')
+                throw new UserError('Le dossier doit appartenir à la même organisation')
             }
         }
     }
@@ -372,7 +390,7 @@ export async function moveSecretToFolder(secretId: string, folderId: string | nu
 
     if (updateError) {
         console.error('Error moving secret:', updateError)
-        throw new Error('Erreur lors du déplacement du secret')
+        throw new UserError('Erreur lors du déplacement du secret')
     }
 
     revalidatePath('/secrets')
@@ -381,7 +399,11 @@ export async function moveSecretToFolder(secretId: string, folderId: string | nu
 /**
  * Reorder folders within an organization
  */
-export async function reorderFolders(organizationId: string, folderIds: string[]): Promise<void> {
+export async function reorderFolders(...args: Parameters<typeof reorderFoldersImpl>) {
+    return runAction(() => reorderFoldersImpl(...args))
+}
+
+async function reorderFoldersImpl(organizationId: string, folderIds: string[]): Promise<void> {
     const { role } = await requireOrgRole(organizationId)
     assertCanWrite(role)
 
@@ -404,10 +426,14 @@ export async function reorderFolders(organizationId: string, folderIds: string[]
 /**
  * Reorder personal folders
  */
-export async function reorderPersonalFolders(folderIds: string[]): Promise<void> {
+export async function reorderPersonalFolders(...args: Parameters<typeof reorderPersonalFoldersImpl>) {
+    return runAction(() => reorderPersonalFoldersImpl(...args))
+}
+
+async function reorderPersonalFoldersImpl(folderIds: string[]): Promise<void> {
     const supabase = await createClient() as any
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     const adminClient = createAdminClient() as any
 
@@ -429,10 +455,14 @@ export async function reorderPersonalFolders(folderIds: string[]): Promise<void>
 /**
  * Move a secret to a client (or remove from client if clientId is null)
  */
-export async function moveSecretToClient(secretId: string, clientId: string | null): Promise<void> {
+export async function moveSecretToClient(...args: Parameters<typeof moveSecretToClientImpl>) {
+    return runAction(() => moveSecretToClientImpl(...args))
+}
+
+async function moveSecretToClientImpl(secretId: string, clientId: string | null): Promise<void> {
     const supabase = await createClient() as any
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     const adminClient = createAdminClient() as any
 
@@ -444,14 +474,14 @@ export async function moveSecretToClient(secretId: string, clientId: string | nu
         .single()
 
     if (secretError || !secret) {
-        throw new Error('Secret introuvable')
+        throw new UserError('Secret introuvable')
     }
 
     // 2. Check access
     if (!secret.organization_id) {
         // Personal secret - only creator can move
         if (secret.created_by !== user.id) {
-            throw new Error('Accès non autorisé')
+            throw new UserError('Accès non autorisé')
         }
     } else {
         // Org secret - verify role
@@ -459,22 +489,12 @@ export async function moveSecretToClient(secretId: string, clientId: string | nu
         assertCanWrite(role)
     }
 
-    // 3. If clientId provided, verify client belongs to same org
-    if (clientId) {
-        const { data: client, error: clientError } = await adminClient
-            .from('clients')
-            .select('organization_id')
-            .eq('id', clientId)
-            .single()
-
-        if (clientError || !client) {
-            throw new Error('Client introuvable')
-        }
-
-        if (secret.organization_id && client.organization_id !== secret.organization_id) {
-            throw new Error('Le client doit appartenir à la même organisation')
-        }
-    }
+    // 3. Le client doit appartenir à l'organisation du secret
+    await assertSecretLinks({
+        organizationId: secret.organization_id,
+        userId: user.id,
+        clientId,
+    })
 
     // 4. Update secret - when moving to a client, remove from custom folder
     const { error: updateError } = await adminClient
@@ -488,7 +508,7 @@ export async function moveSecretToClient(secretId: string, clientId: string | nu
 
     if (updateError) {
         console.error('Error moving secret to client:', updateError)
-        throw new Error('Erreur lors du déplacement du secret')
+        throw new UserError('Erreur lors du déplacement du secret')
     }
 
     revalidatePath('/secrets')

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Trash2, UserPlus, Copy, Check, Clock, Mail, CheckCircle2 } from 'lucide-react'
 import { updateMemberRole, removeMember, inviteMember, cancelInvitation } from '@/lib/actions/members'
+import { unwrap } from '@/lib/action-result'
 import {
     Table,
     TableBody,
@@ -79,10 +80,11 @@ export function MembersTab({ members, invitations, organizationId, isAdmin }: Me
     const [inviteLoading, setInviteLoading] = useState(false)
     const [inviteUrl, setInviteUrl] = useState<string | null>(null)
     const [copied, setCopied] = useState(false)
+    const [emailSent, setEmailSent] = useState(true)
 
     const handleRoleChange = async (memberId: string, newRole: 'admin' | 'member' | 'restricted') => {
         try {
-            await updateMemberRole(memberId, newRole)
+            await updateMemberRole(memberId, newRole).then(unwrap)
             toast.success('Rôle mis à jour')
             router.refresh()
         } catch (error: any) {
@@ -93,7 +95,7 @@ export function MembersTab({ members, invitations, organizationId, isAdmin }: Me
     const handleRemoveMember = async (memberId: string, memberEmail: string) => {
         if (!confirm(`Êtes-vous sûr de vouloir retirer ${memberEmail} de l'organisation ?`)) return
         try {
-            await removeMember(memberId)
+            await removeMember(memberId).then(unwrap)
             toast.success('Membre retiré')
             router.refresh()
         } catch (error: any) {
@@ -105,7 +107,8 @@ export function MembersTab({ members, invitations, organizationId, isAdmin }: Me
         if (!inviteEmail.trim()) return
         setInviteLoading(true)
         try {
-            const { inviteUrl: url } = await inviteMember(organizationId, inviteEmail.trim(), inviteRole)
+            const { inviteUrl: url, emailSent: sent } = await inviteMember(organizationId, inviteEmail.trim(), inviteRole).then(unwrap)
+            setEmailSent(sent)
             setInviteUrl(url)
             router.refresh()
         } catch (error: any) {
@@ -134,7 +137,7 @@ export function MembersTab({ members, invitations, organizationId, isAdmin }: Me
     const handleCancelInvitation = async (invitationId: string, email: string) => {
         if (!confirm(`Annuler l'invitation envoyée à ${email} ?`)) return
         try {
-            await cancelInvitation(invitationId)
+            await cancelInvitation(invitationId).then(unwrap)
             toast.success('Invitation annulée')
             router.refresh()
         } catch (error: any) {
@@ -295,7 +298,9 @@ export function MembersTab({ members, invitations, organizationId, isAdmin }: Me
                         <DialogTitle>Inviter un membre</DialogTitle>
                         <DialogDescription>
                             {inviteUrl
-                                ? `Un email d'invitation a été envoyé à ${inviteEmail}.`
+                                ? (emailSent
+                                    ? `Un email d'invitation a été envoyé à ${inviteEmail}.`
+                                    : `L'email n'a pas pu être envoyé. Transmettez le lien à ${inviteEmail}.`)
                                 : 'Entrez l\'adresse email et choisissez un rôle.'}
                         </DialogDescription>
                     </DialogHeader>
@@ -347,7 +352,7 @@ export function MembersTab({ members, invitations, organizationId, isAdmin }: Me
                             <div className="flex items-center gap-3 rounded-md border bg-green-50 dark:bg-green-950/20 border-green-200 dark:border-green-900 p-3">
                                 <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
                                 <span className="text-sm text-green-800 dark:text-green-300">
-                                    Invitation envoyée à <strong>{inviteEmail}</strong>
+                                    {emailSent ? 'Invitation envoyée à' : 'Invitation créée pour'} <strong>{inviteEmail}</strong>
                                 </span>
                             </div>
                             <div className="space-y-1">

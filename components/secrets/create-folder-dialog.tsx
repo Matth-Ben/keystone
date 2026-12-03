@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
 import { createFolder, updateFolder, SecretFolder } from '@/lib/actions/folders'
+import { unwrap } from '@/lib/action-result'
 
 const FOLDER_COLORS = [
     { value: '#ef4444', label: 'Rouge' },
@@ -84,14 +85,14 @@ export function CreateFolderDialog({
                 await updateFolder(folderToEdit.id, {
                     name: values.name,
                     color: selectedColor,
-                })
+                }).then(unwrap)
                 toast.success('Dossier modifié')
             } else {
                 const folder = await createFolder({
                     organizationId: organizationId || undefined,
                     name: values.name,
                     color: selectedColor || undefined,
-                })
+                }).then(unwrap)
                 toast.success('Dossier créé')
                 onFolderCreated?.(folder)
             }

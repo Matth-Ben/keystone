@@ -53,6 +53,8 @@ export default async function ClientsPage({
                     clients={clients}
                     searchQuery={query}
                     hasOrganization={true}
+                    canWrite={role !== 'restricted'}
+                    canDelete={role === 'admin'}
                 />
             </Suspense>
         </div>

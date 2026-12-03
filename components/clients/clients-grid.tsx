@@ -10,9 +10,11 @@ interface ClientsGridProps {
     clients: Client[]
     searchQuery: string
     hasOrganization: boolean
+    canWrite: boolean
+    canDelete: boolean
 }
 
-export function ClientsGrid({ clients, searchQuery, hasOrganization }: ClientsGridProps) {
+export function ClientsGrid({ clients, searchQuery, hasOrganization, canWrite, canDelete }: ClientsGridProps) {
     const router = useRouter()
 
     if (!hasOrganization) {
@@ -39,7 +41,7 @@ export function ClientsGrid({ clients, searchQuery, hasOrganization }: ClientsGr
                             : "Commencez par ajouter votre premier client"}
                     </p>
                 </div>
-                {!searchQuery && <CreateClientDialog onClientCreated={refresh} />}
+                {!searchQuery && canWrite && <CreateClientDialog onClientCreated={refresh} />}
             </div>
         )
     }
@@ -47,7 +49,7 @@ export function ClientsGrid({ clients, searchQuery, hasOrganization }: ClientsGr
     return (
         <div className="flex flex-col gap-4">
             {clients.map((client) => (
-                <ClientCard key={client.id} client={client} />
+                <ClientCard key={client.id} client={client} canWrite={canWrite} canDelete={canDelete} />
             ))}
         </div>
     )

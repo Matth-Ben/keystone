@@ -26,7 +26,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { externalUrl } from "./secret-quick-actions";
 import { cn } from "@/lib/utils";
 
 const TYPE_ICONS: Record<SecretType, any> = {
@@ -54,6 +55,7 @@ interface SecretDetailPanelProps {
   onDelete: () => void;
   canWrite: boolean;
   canDelete: boolean;
+  canReveal?: boolean;
 }
 
 function CopyableField({
@@ -104,8 +106,20 @@ export function SecretDetailPanel({
   onDelete,
   canWrite,
   canDelete,
+  canReveal = canWrite,
 }: SecretDetailPanelProps) {
   const Icon = TYPE_ICONS[secret.type] || FileText;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Une boîte de dialogue ou un menu ouvert gère déjà Échap
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=dialog],[role=alertdialog],[role=menu]")) {
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   return (
     <div className="flex flex-col border-l bg-background">
@@ -209,7 +223,19 @@ export function SecretDetailPanel({
             />
           )}
 
-          {secret.url && <CopyableField label="URL" value={secret.url} mono />}
+          {secret.url && (
+            <>
+              <CopyableField label="URL" value={secret.url} mono />
+              <a
+                href={externalUrl(secret.url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sm text-primary hover:underline"
+              >
+                Ouvrir le lien
+              </a>
+            </>
+          )}
         </div>
 
         <Separator />
@@ -219,8 +245,25 @@ export function SecretDetailPanel({
           <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
             Mot de passe / Clé
           </label>
-          <SecretValue key={secret.id} secretId={secret.id} />
+          {canReveal ? (
+            // La clé change à chaque modification : la valeur révélée est oubliée
+            <SecretValue key={`${secret.id}-${secret.updated_at}`} secretId={secret.id} />
+          ) : (
+            <p className="text-sm text-muted-foreground italic">
+              Votre rôle ne permet pas d&apos;afficher ce mot de passe.
+            </p>
+          )}
         </div>
+
+        {!!secret.tags?.length && (
+          <div className="flex flex-wrap gap-1">
+            {secret.tags.map((tag) => (
+              <Badge key={tag} variant="outline">
+                {tag}
+              </Badge>
+            ))}
+          </div>
+        )}
 
         {/* Notes */}
         {secret.notes && (

@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { MoreHorizontal, Star, Trash2, Edit, Calendar } from 'lucide-react'
 import { Client, deleteClient } from '@/lib/actions/clients'
 import { toggleFavorite } from '@/lib/actions/favorites'
+import { unwrap } from '@/lib/action-result'
 import { useAppStore } from '@/lib/store/app-store'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -31,9 +32,11 @@ import { CreateClientDialog } from './create-client-dialog'
 
 interface ClientCardProps {
     client: Client
+    canWrite: boolean
+    canDelete: boolean
 }
 
-export function ClientCard({ client }: ClientCardProps) {
+export function ClientCard({ client, canWrite, canDelete }: ClientCardProps) {
     const router = useRouter()
     const { favorites, addFavorite, removeFavorite } = useAppStore()
     const [editOpen, setEditOpen] = useState(false)
@@ -51,13 +54,13 @@ export function ClientCard({ client }: ClientCardProps) {
             if (isFavorite) {
                 if (favoriteId) removeFavorite(favoriteId)
 
-                const result = await toggleFavorite('client', client.id)
+                const result = await toggleFavorite('client', client.id).then(unwrap)
                 if (result.action === 'removed') {
                     toast.success('Retiré des favoris')
                     if (result.id) removeFavorite(result.id)
                 }
             } else {
-                const result = await toggleFavorite('client', client.id)
+                const result = await toggleFavorite('client', client.id).then(unwrap)
                 if (result.action === 'added') {
                     toast.success('Ajouté aux favoris')
                     addFavorite({
@@ -77,11 +80,11 @@ export function ClientCard({ client }: ClientCardProps) {
 
     const handleDelete = async () => {
         try {
-            await deleteClient(client.id)
+            await deleteClient(client.id).then(unwrap)
             toast.success('Client supprimé')
             router.refresh()
         } catch (error) {
-            toast.error('Erreur lors de la suppression')
+            toast.error(error instanceof Error ? error.message : 'Erreur lors de la suppression')
         }
     }
 
@@ -91,8 +94,8 @@ export function ClientCard({ client }: ClientCardProps) {
                 <Card className="group relative flex flex-row items-center justify-between p-4 transition-all hover:shadow-md">
                     <div className="flex items-center gap-4 overflow-hidden">
                         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xl font-bold text-primary overflow-hidden">
-                            {client.logo ? (
-                                <img src={client.logo} alt={client.name} className="h-full w-full object-cover" />
+                            {client.logo_url ? (
+                                <img src={client.logo_url}alt={client.name} className="h-full w-full object-cover" />
                             ) : client.website ? (
                                 <img
                                     src={`https://www.google.com/s2/favicons?domain=${client.website}&sz=64`}
@@ -132,7 +135,7 @@ export function ClientCard({ client }: ClientCardProps) {
                             >
                                 <Star className={cn("h-4 w-4", isFavorite && "fill-current")} />
                             </Button>
-                            <DropdownMenu>
+                            {canWrite && <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                     <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
                                         <MoreHorizontal className="h-4 w-4" />
@@ -147,19 +150,21 @@ export function ClientCard({ client }: ClientCardProps) {
                                         <Edit className="mr-2 h-4 w-4" />
                                         Modifier
                                     </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                        onClick={(e) => {
-                                            e.preventDefault();
-                                            e.stopPropagation();
-                                            setDeleteOpen(true);
-                                        }}
-                                        className="text-destructive"
-                                    >
-                                        <Trash2 className="mr-2 h-4 w-4" />
-                                        Supprimer
-                                    </DropdownMenuItem>
+                                    {canDelete && (
+                                        <DropdownMenuItem
+                                            onClick={(e) => {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                setDeleteOpen(true);
+                                            }}
+                                            className="text-destructive"
+                                        >
+                                            <Trash2 className="mr-2 h-4 w-4" />
+                                            Supprimer
+                                        </DropdownMenuItem>
+                                    )}
                                 </DropdownMenuContent>
-                            </DropdownMenu>
+                            </DropdownMenu>}
                         </div>
                     </div>
                 </Card>
@@ -177,7 +182,7 @@ export function ClientCard({ client }: ClientCardProps) {
                     <AlertDialogHeader>
                         <AlertDialogTitle>Êtes-vous sûr ?</AlertDialogTitle>
                         <AlertDialogDescription>
-                            Cette action est irréversible. Elle supprimera définitivement le client "{client.name}" et toutes ses données associées (projets, secrets...).
+                            Le client "{client.name}", ses projets et ses secrets disparaîtront de l&apos;application.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

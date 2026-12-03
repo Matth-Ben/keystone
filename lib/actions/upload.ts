@@ -1,107 +1,61 @@
 'use server'
 
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { requireOrgRole, assertCanUpdateOrg } from '@/lib/rbac'
+import { requireUser } from '@/lib/access'
+import { runAction, UserError } from '@/lib/action-result'
 
-export async function uploadOrganizationLogo(formData: FormData): Promise<string> {
-    const supabase = await createClient()
+// Pas de SVG : un SVG peut contenir du script
+const EXTENSIONS: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+}
 
-    const file = formData.get('file') as File
-    if (!file) {
-        throw new Error('Aucun fichier fourni')
-    }
+// Les droits doivent être vérifiés par l'appelant
+async function uploadImage(bucket: string, folder: string, formData: FormData): Promise<string> {
+    const file = formData.get('file')
+    if (!(file instanceof File)) throw new UserError('Aucun fichier fourni')
 
-    // Vérifier le type de fichier
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml']
-    if (!allowedTypes.includes(file.type)) {
-        throw new Error('Format non supporté. Utilisez JPG, PNG, WebP ou SVG.')
-    }
+    const extension = EXTENSIONS[file.type]
+    if (!extension) throw new UserError('Format non supporté. Utilisez JPG, PNG ou WebP.')
 
-    // Vérifier la taille (max 2MB)
-    if (file.size > 2 * 1024 * 1024) {
-        throw new Error('L\'image ne doit pas dépasser 2 MB')
-    }
+    if (file.size > 2 * 1024 * 1024) throw new UserError('L\'image ne doit pas dépasser 2 MB')
 
-    // Générer un nom de fichier unique
-    const fileExt = file.name.split('.').pop()
-    const fileName = `${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`
-    const filePath = `logos/${fileName}`
+    const storage = createAdminClient().storage.from(bucket)
+    const filePath = `${folder}/${crypto.randomUUID()}.${extension}`
 
-    // Upload vers Supabase Storage
-    const { data, error } = await supabase.storage
-        .from('organization-assets')
-        .upload(filePath, file, {
-            cacheControl: '3600',
-            upsert: false
-        })
+    const { error } = await storage.upload(filePath, file, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType: file.type,
+    })
 
     if (error) {
         console.error('Upload error:', error)
-        throw new Error('Erreur lors de l\'upload de l\'image')
+        throw new UserError('Erreur lors de l\'upload de l\'image')
     }
 
-    // Récupérer l'URL publique
-    const { data: { publicUrl } } = supabase.storage
-        .from('organization-assets')
-        .getPublicUrl(filePath)
-
-    return publicUrl
+    return storage.getPublicUrl(filePath).data.publicUrl
 }
 
-export async function deleteOrganizationLogo(logoUrl: string): Promise<void> {
-    const supabase = await createClient()
-
-    // Extraire le chemin du fichier depuis l'URL
-    const urlParts = logoUrl.split('/organization-assets/')
-    if (urlParts.length < 2) return
-
-    const filePath = urlParts[1]
-
-    await supabase.storage
-        .from('organization-assets')
-        .remove([filePath])
+export async function uploadOrganizationLogo(...args: Parameters<typeof uploadOrganizationLogoImpl>) {
+    return runAction(() => uploadOrganizationLogoImpl(...args))
 }
 
-export async function uploadUserAvatar(formData: FormData): Promise<string> {
-    const supabase = await createClient()
+async function uploadOrganizationLogoImpl(formData: FormData): Promise<string> {
+    const organizationId = String(formData.get('organizationId') || '')
+    const { role } = await requireOrgRole(organizationId)
+    assertCanUpdateOrg(role)
 
-    const file = formData.get('file') as File
-    if (!file) {
-        throw new Error('Aucun fichier fourni')
-    }
+    return uploadImage('organization-assets', `logos/${organizationId}`, formData)
+}
 
-    // Vérifier le type de fichier
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp']
-    if (!allowedTypes.includes(file.type)) {
-        throw new Error('Format non supporté. Utilisez JPG, PNG ou WebP.')
-    }
+export async function uploadUserAvatar(...args: Parameters<typeof uploadUserAvatarImpl>) {
+    return runAction(() => uploadUserAvatarImpl(...args))
+}
 
-    // Vérifier la taille (max 2MB)
-    if (file.size > 2 * 1024 * 1024) {
-        throw new Error('L\'image ne doit pas dépasser 2 MB')
-    }
-
-    // Générer un nom de fichier unique
-    const fileExt = file.name.split('.').pop()
-    const fileName = `${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`
-    const filePath = `avatars/${fileName}`
-
-    // Upload vers Supabase Storage
-    const { data, error } = await supabase.storage
-        .from('user-assets')
-        .upload(filePath, file, {
-            cacheControl: '3600',
-            upsert: false
-        })
-
-    if (error) {
-        console.error('Upload error:', error)
-        throw new Error('Erreur lors de l\'upload de l\'avatar')
-    }
-
-    // Récupérer l'URL publique
-    const { data: { publicUrl } } = supabase.storage
-        .from('user-assets')
-        .getPublicUrl(filePath)
-
-    return publicUrl
+async function uploadUserAvatarImpl(formData: FormData): Promise<string> {
+    const user = await requireUser()
+    return uploadImage('user-assets', `avatars/${user.id}`, formData)
 }

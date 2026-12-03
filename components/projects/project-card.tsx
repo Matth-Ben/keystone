@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { MoreHorizontal, Star, Trash2, Edit, Folder } from 'lucide-react'
 import { Project, deleteProject } from '@/lib/actions/projects'
 import { toggleFavorite } from '@/lib/actions/favorites'
+import { unwrap } from '@/lib/action-result'
 import { Button } from '@/components/ui/button'
 import {
     DropdownMenu,
@@ -31,7 +32,7 @@ export function ProjectCard({ project, isFavorite = false }: ProjectCardProps) {
 
         try {
             setFavorite(!favorite)
-            const result = await toggleFavorite('project', project.id)
+            const result = await toggleFavorite('project', project.id).then(unwrap)
             if (result.action === 'added') {
                 toast.success('Projet ajouté aux favoris')
             } else {
@@ -51,11 +52,11 @@ export function ProjectCard({ project, isFavorite = false }: ProjectCardProps) {
         if (!confirm('Êtes-vous sûr de vouloir supprimer ce projet ?')) return
 
         try {
-            await deleteProject(project.id)
+            await deleteProject(project.id).then(unwrap)
             toast.success('Projet supprimé')
             router.refresh()
         } catch (error) {
-            toast.error('Erreur lors de la suppression')
+            toast.error(error instanceof Error ? error.message : 'Erreur lors de la suppression')
         }
     }
 
@@ -102,11 +103,6 @@ export function ProjectCard({ project, isFavorite = false }: ProjectCardProps) {
 
             <div className="mt-4">
                 <h3 className="font-semibold leading-none tracking-tight">{project.name}</h3>
-                {project.description && (
-                    <p className="mt-2 text-sm text-muted-foreground line-clamp-2">
-                        {project.description}
-                    </p>
-                )}
             </div>
 
             <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">

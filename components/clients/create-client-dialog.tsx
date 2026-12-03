@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { Plus } from 'lucide-react'
 import { createClient, updateClient, Client } from '@/lib/actions/clients'
+import { unwrap } from '@/lib/action-result'
 import { useAppStore } from '@/lib/store/app-store'
 import { Button } from '@/components/ui/button'
 import {
@@ -101,10 +102,11 @@ export function CreateClientDialog({
                 // Let's check createClient return type. It returns 'newClient as Client'.
                 await updateClient(clientToEdit.id, {
                     name: values.name,
-                    website: values.website || undefined,
-                    description: values.description || undefined,
-                    drive_folder_url: values.drive_folder_url || undefined,
-                })
+                    // null efface le champ
+                    website: values.website || null,
+                    description: values.description || null,
+                    drive_folder_url: values.drive_folder_url || null,
+                }).then(unwrap)
                 result = { ...clientToEdit, ...values } as Client // Emulation for edit
                 toast.success('Client modifié avec succès')
             } else {
@@ -112,8 +114,9 @@ export function CreateClientDialog({
                     name: values.name,
                     website: values.website || undefined,
                     description: values.description || undefined,
+                    drive_folder_url: values.drive_folder_url || undefined,
                     organizationId: effectiveOrgId!,
-                })
+                }).then(unwrap)
                 toast.success('Client créé avec succès')
             }
 

@@ -48,8 +48,8 @@ export default async function ClientPage({ params }: PageProps) {
                     </div>
                     <div className="flex items-center gap-4">
                         <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-primary/10 text-3xl font-bold text-primary overflow-hidden">
-                            {client.logo ? (
-                                <img src={client.logo} alt={client.name} className="h-full w-full object-cover" />
+                            {client.logo_url ? (
+                                <img src={client.logo_url}alt={client.name} className="h-full w-full object-cover" />
                             ) : client.website ? (
                                 <img
                                     src={`https://www.google.com/s2/favicons?domain=${client.website}&sz=64`}
@@ -80,22 +80,22 @@ export default async function ClientPage({ params }: PageProps) {
             </div>
 
             {/* Tabs */}
-            <Tabs defaultValue="infos" className="space-y-4">
+            {/* Les secrets sont ce qu'on vient chercher : onglet par défaut */}
+            <Tabs defaultValue="secrets" className="space-y-4">
                 <TabsList>
+                    <TabsTrigger value="secrets">Secrets ({secrets.length})</TabsTrigger>
                     <TabsTrigger value="infos">Infos</TabsTrigger>
-                    <TabsTrigger value="secrets">Secrets</TabsTrigger>
                     {client.drive_folder_url && (
                         <TabsTrigger value="documents">Documents</TabsTrigger>
                     )}
-                    <TabsTrigger value="settings">Paramètres</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="infos">
-                    <ClientInfoTab client={client} />
+                    <ClientInfoTab client={client} canWrite={role !== 'restricted'} />
                 </TabsContent>
 
                 <TabsContent value="secrets">
-                    <SecretList secrets={secrets} clientId={client.id} role={role} />
+                    <SecretList secrets={secrets} clientId={client.id} clientOrganizationId={client.organization_id} role={role} />
                 </TabsContent>
 
                 {client.drive_folder_url && (
@@ -103,12 +103,6 @@ export default async function ClientPage({ params }: PageProps) {
                         <ClientDocumentsTab client={client} />
                     </TabsContent>
                 )}
-
-                <TabsContent value="settings">
-                    <div className="flex h-[200px] flex-col items-center justify-center gap-2 rounded-lg border border-dashed text-center text-muted-foreground">
-                        <p>Paramètres du client à venir</p>
-                    </div>
-                </TabsContent>
             </Tabs>
         </div>
     )

@@ -1,10 +1,15 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
+// Tout est protégé sauf ces routes
+const PUBLIC_PREFIXES = ['/login', '/register', '/reset-password', '/auth', '/invite']
+// Inutiles une fois connecté (/reset-password/confirm reste accessible)
+const GUEST_ONLY = ['/login', '/register', '/reset-password']
+
+const matches = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
+
 export async function updateSession(request: NextRequest) {
-    let supabaseResponse = NextResponse.next({
-        request,
-    })
+    let supabaseResponse = NextResponse.next({ request })
 
     const supabase = createServerClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -15,10 +20,8 @@ export async function updateSession(request: NextRequest) {
                     return request.cookies.getAll()
                 },
                 setAll(cookiesToSet) {
-                    cookiesToSet.forEach(({ name, value, options }) => request.cookies.set(name, value))
-                    supabaseResponse = NextResponse.next({
-                        request,
-                    })
+                    cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
+                    supabaseResponse = NextResponse.next({ request })
                     cookiesToSet.forEach(({ name, value, options }) =>
                         supabaseResponse.cookies.set(name, value, options)
                     )
@@ -27,48 +30,30 @@ export async function updateSession(request: NextRequest) {
         }
     )
 
-    // IMPORTANT: Avoid writing any logic between createServerClient and
-    // supabase.auth.getUser(). A simple mistake could make it very hard to debug
-    // issues with users being randomly logged out.
-
+    // IMPORTANT : aucune logique entre createServerClient et getUser()
     const {
         data: { user },
     } = await supabase.auth.getUser()
 
-    // Protection des routes
-    const isAuthRoute = request.nextUrl.pathname.startsWith('/login') ||
-        request.nextUrl.pathname.startsWith('/register') ||
-        request.nextUrl.pathname === '/reset-password'
+    const path = request.nextUrl.pathname
 
-    const isDashboardRoute = request.nextUrl.pathname.startsWith('/clients') ||
-        request.nextUrl.pathname.startsWith('/settings')
-
-    // Si l'utilisateur n'est pas connecté et tente d'accéder au dashboard
-    if (!user && isDashboardRoute) {
+    // Conserve les cookies de session rafraîchis lors d'une redirection
+    const redirectTo = (pathname: string, next?: string) => {
         const url = request.nextUrl.clone()
-        url.pathname = '/login'
-        return NextResponse.redirect(url)
+        url.pathname = pathname
+        url.search = next ? `?next=${encodeURIComponent(next)}` : ''
+        const response = NextResponse.redirect(url)
+        supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie))
+        return response
     }
 
-    // Si l'utilisateur est connecté et tente d'accéder aux pages d'auth
-    if (user && isAuthRoute) {
-        const url = request.nextUrl.clone()
-        url.pathname = '/clients'
-        return NextResponse.redirect(url)
+    if (!user && path !== '/' && !PUBLIC_PREFIXES.some((p) => matches(path, p))) {
+        return redirectTo('/login', `${path}${request.nextUrl.search}`)
     }
 
-    // IMPORTANT: You *must* return the supabaseResponse object as it is. If you're
-    // creating a new response object with NextResponse.next() make sure to:
-    // 1. Pass the request in it, like so:
-    //    const myNewResponse = NextResponse.next({ request })
-    // 2. Copy over the cookies, like so:
-    //    myNewResponse.cookies.setAll(supabaseResponse.cookies.getAll())
-    // 3. Change the myNewResponse object to fit your needs, but avoid changing
-    //    the cookies!
-    // 4. Finally:
-    //    return myNewResponse
-    // If this is not done, you may be causing the browser and server to go out
-    // of sync and terminate the user's session prematurely!
+    if (user && GUEST_ONLY.includes(path)) {
+        return redirectTo('/secrets')
+    }
 
     return supabaseResponse
 }

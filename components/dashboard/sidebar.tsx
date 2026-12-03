@@ -121,8 +121,11 @@ export function Sidebar({ favorites, organizations, currentOrgId }: SidebarProps
     const [browserInfo, setBrowserInfo] = useState<BrowserInfo>({ type: 'unknown', displayName: 'navigateur' })
     const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
     const [isLoadingRelease, setIsLoadingRelease] = useState(true)
-    const [validatedRecents, setValidatedRecents] = useState(recents)
     const hasValidated = useRef(false)
+    // Les récents viennent du localStorage : affichés après le montage seulement
+    const [mounted, setMounted] = useState(false)
+    useEffect(() => setMounted(true), [])
+    const visibleRecents = mounted ? recents : []
 
     useEffect(() => {
         const info = getBrowserInfo()
@@ -152,19 +155,7 @@ export function Sidebar({ favorites, organizations, currentOrgId }: SidebarProps
                 }
             })
 
-            // Mettre à jour avec les récents valides (avec organization_id)
-            setValidatedRecents(
-                validated
-                    .filter((v) => v.exists)
-                    .map((v) => ({
-                        type: v.type,
-                        id: v.id,
-                        name: v.name,
-                        timestamp: v.timestamp,
-                        organizationId: v.organizationId,
-                    }))
-            )
-        })
+        }).catch(console.error)
     }, [recents, removeRecent])
 
     return (
@@ -251,13 +242,13 @@ export function Sidebar({ favorites, organizations, currentOrgId }: SidebarProps
                         <Clock className="h-3 w-3" />
                         Récents
                     </div>
-                    {validatedRecents.length === 0 ? (
+                    {visibleRecents.length === 0 ? (
                         <p className="px-3 py-2 text-xs text-muted-foreground">
                             Aucun élément récent
                         </p>
                     ) : (
                         <div className="space-y-1">
-                            {validatedRecents.map((recent) => (
+                            {visibleRecents.map((recent) => (
                                 <SidebarResourceLink
                                     key={`${recent.type}-${recent.id}`}
                                     type="recent"

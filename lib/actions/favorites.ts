@@ -1,144 +1,96 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-
 import { createAdminClient } from '@/lib/supabase/admin'
+import { requireUser, getMemberships } from '@/lib/access'
+import { runAction, UserError } from '@/lib/action-result'
 
 export async function getFavorites() {
+    const user = await requireUser()
     const supabase = await createClient()
-
-    const {
-        data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-        throw new Error('Non authentifié')
-    }
 
     const { data: favorites, error } = await supabase
         .from('favorites')
-        .select(`
-            id,
-            resource_type,
-            resource_id
-        `)
+        .select('id, resource_type, resource_id')
         .eq('user_id', user.id)
 
     if (error) {
         console.error('Error fetching favorites:', error)
-        throw new Error('Erreur lors de la récupération des favoris')
+        throw new UserError('Erreur lors de la récupération des favoris')
     }
 
-    // Utiliser le client admin pour récupérer les noms (contourner RLS)
-    const adminClient = createAdminClient()
+    const orgIds = new Set((await getMemberships(user.id)).map((m) => m.organization_id))
+    const adminClient = createAdminClient() as any
 
-    // Pour chaque favori, récupérer le nom et l'organization_id de la ressource
-    // Filtrer les ressources supprimées
-    const favoritesWithDetails = await Promise.all(
-        favorites.map(async (fav: any) => {
-            let resourceName = 'Unknown'
-            let organizationId: string | null = null
-            let exists = false
-
-            if (fav.resource_type === 'client') {
-                const { data: client } = await adminClient
-                    .from('clients')
+    const detailed = await Promise.all(
+        (favorites as { id: string; resource_type: 'client' | 'project'; resource_id: string }[]).map(async (fav) => {
+            // Un projet hérite de l'organisation de son client
+            const { data } = fav.resource_type === 'client'
+                ? await adminClient.from('clients')
                     .select('name, organization_id, deleted_at')
-                    .eq('id', fav.resource_id)
-                    .single()
+                    .eq('id', fav.resource_id).maybeSingle()
+                : await adminClient.from('projects')
+                    .select('name, deleted_at, clients(organization_id, deleted_at)')
+                    .eq('id', fav.resource_id).maybeSingle()
 
-                if (client && !client.deleted_at) {
-                    resourceName = client.name
-                    organizationId = client.organization_id
-                    exists = true
-                }
-            } else if (fav.resource_type === 'project') {
-                const { data: project } = await adminClient
-                    .from('projects')
-                    .select('name, organization_id, deleted_at')
-                    .eq('id', fav.resource_id)
-                    .single()
-
-                if (project && !project.deleted_at) {
-                    resourceName = project.name
-                    organizationId = project.organization_id
-                    exists = true
-                }
-            }
-
-            if (!exists) {
-                // Supprimer automatiquement les favoris orphelins
-                await supabase.from('favorites').delete().eq('id', fav.id)
-                return null
-            }
+            // Les favoris sans ressource visible sont masqués, jamais supprimés ici
+            if (!data || data.deleted_at || data.clients?.deleted_at) return null
+            const organizationId: string | undefined = data.organization_id ?? data.clients?.organization_id
+            if (!organizationId || !orgIds.has(organizationId)) return null
 
             return {
                 id: fav.id,
                 resource_type: fav.resource_type,
                 resource_id: fav.resource_id,
-                resource_name: resourceName,
+                resource_name: data.name as string,
                 organization_id: organizationId,
             }
         })
     )
 
-    // Filtrer les null (favoris supprimés)
-    return favoritesWithDetails.filter((f): f is NonNullable<typeof f> => f !== null)
+    return detailed.filter((f): f is NonNullable<typeof f> => f !== null)
 }
 
-export async function toggleFavorite(
+export async function toggleFavorite(...args: Parameters<typeof toggleFavoriteImpl>) {
+    return runAction(() => toggleFavoriteImpl(...args))
+}
+
+async function toggleFavoriteImpl(
     resourceType: 'client' | 'project',
     resourceId: string
 ) {
-    const supabase = await createClient()
+    const user = await requireUser()
+    const supabase = await createClient() as any
 
-    const {
-        data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-        throw new Error('Non authentifié')
-    }
-
-    // Vérifier si le favori existe déjà
     const { data: existing } = await supabase
         .from('favorites')
         .select('id')
         .eq('user_id', user.id)
         .eq('resource_type', resourceType)
         .eq('resource_id', resourceId)
-        .single()
+        .maybeSingle()
 
     if (existing) {
-        // Retirer le favori
-        const { error } = await supabase
-            .from('favorites')
-            .delete()
-            .eq('id', (existing as any).id)
+        const { error } = await supabase.from('favorites').delete().eq('id', existing.id)
 
         if (error) {
             console.error('Error removing favorite:', error)
-            throw new Error('Erreur lors de la suppression du favori')
+            throw new UserError('Erreur lors de la suppression du favori')
         }
 
-        return { action: 'removed', id: (existing as any).id }
-    } else {
-        // Ajouter le favori
-        const { data: newFavorite, error } = await supabase
-            .from('favorites')
-            .insert({
-                user_id: user.id,
-                resource_type: resourceType,
-                resource_id: resourceId,
-            } as any)
-            .select()
-            .single()
-
-        if (error) {
-            console.error('Error adding favorite:', error)
-            throw new Error('Erreur lors de l\'ajout du favori')
-        }
-
-        return { action: 'added', id: (newFavorite as any).id }
+        return { action: 'removed' as const, id: existing.id as string }
     }
+
+    const { data: newFavorite, error } = await supabase
+        .from('favorites')
+        .insert({ user_id: user.id, resource_type: resourceType, resource_id: resourceId })
+        .select()
+        .single()
+
+    if (error) {
+        console.error('Error adding favorite:', error)
+        throw new UserError('Erreur lors de l\'ajout du favori')
+    }
+
+    return { action: 'added' as const, id: newFavorite.id as string }
 }

@@ -18,6 +18,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { toast } from 'sonner'
 import { updateUserPassword } from '@/lib/actions/user-actions'
+import { unwrap } from '@/lib/action-result'
 
 const passwordSchema = z.object({
     currentPassword: z.string().min(1, 'Le mot de passe actuel est requis'),
@@ -49,7 +50,7 @@ export function SecuritySettingsForm() {
             await updateUserPassword({
                 currentPassword: values.currentPassword,
                 newPassword: values.newPassword
-            })
+            }).then(unwrap)
             toast.success('Mot de passe mis à jour')
             form.reset()
         } catch (error: any) {

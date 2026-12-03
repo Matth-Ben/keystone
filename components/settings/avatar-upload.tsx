@@ -4,6 +4,7 @@ import { useState, useRef } from 'react'
 import { Upload, X, Loader2, User } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { uploadUserAvatar } from '@/lib/actions/upload'
+import { unwrap } from '@/lib/action-result'
 import { toast } from 'sonner'
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 
@@ -35,7 +36,7 @@ export function AvatarUpload({ currentAvatarUrl, onAvatarChange, fullName }: Ava
             const formData = new FormData()
             formData.append('file', file)
 
-            const publicUrl = await uploadUserAvatar(formData)
+            const publicUrl = await uploadUserAvatar(formData).then(unwrap)
             onAvatarChange(publicUrl)
             setPreview(publicUrl)
             toast.success('Avatar mis à jour')

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { toast } from 'sonner'
 import { updateClient } from '@/lib/actions/clients'
+import { unwrap } from '@/lib/action-result'
 import {
     AlertDialog,
     AlertDialogAction,
@@ -23,15 +24,15 @@ interface Client {
     name: string
     website?: string | null
     description?: string | null
-    logo?: string | null
     links?: { label: string; url: string }[] | null
 }
 
 interface ClientInfoTabProps {
     client: Client
+    canWrite: boolean
 }
 
-export function ClientInfoTab({ client }: ClientInfoTabProps) {
+export function ClientInfoTab({ client, canWrite }: ClientInfoTabProps) {
     const [links, setLinks] = useState<{ label: string; url: string }[]>(client.links || [])
     const [isLinkDialogOpen, setIsLinkDialogOpen] = useState(false)
     const [editingIndex, setEditingIndex] = useState<number | null>(null)
@@ -62,7 +63,7 @@ export function ClientInfoTab({ client }: ClientInfoTabProps) {
                 updatedLinks = [...links, link]
             }
 
-            await updateClient(client.id, { links: updatedLinks })
+            await updateClient(client.id, { links: updatedLinks }).then(unwrap)
             setLinks(updatedLinks)
             setIsLinkDialogOpen(false)
             toast.success(editingIndex !== null ? 'Lien modifié' : 'Lien ajouté')
@@ -79,7 +80,7 @@ export function ClientInfoTab({ client }: ClientInfoTabProps) {
         setIsSaving(true)
         try {
             const updatedLinks = links.filter((_, i) => i !== deleteIndex)
-            await updateClient(client.id, { links: updatedLinks })
+            await updateClient(client.id, { links: updatedLinks }).then(unwrap)
             setLinks(updatedLinks)
             setDeleteIndex(null)
             toast.success('Lien supprimé')
@@ -131,14 +132,16 @@ export function ClientInfoTab({ client }: ClientInfoTabProps) {
             <div className="space-y-4">
                 <div className="flex items-center justify-between">
                     <h3 className="text-lg font-medium">Liens Utiles</h3>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={handleAddLink}
-                    >
-                        <Plus className="mr-2 h-4 w-4" />
-                        Ajouter un lien
-                    </Button>
+                    {canWrite && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={handleAddLink}
+                        >
+                            <Plus className="mr-2 h-4 w-4" />
+                            Ajouter un lien
+                        </Button>
+                    )}
                 </div>
                 <Separator />
 
@@ -166,7 +169,7 @@ export function ClientInfoTab({ client }: ClientInfoTabProps) {
                                     </div>
                                     <ExternalLink className="h-4 w-4 text-muted-foreground shrink-0" />
                                 </a>
-                                <div className="flex items-center gap-1">
+                                <div className={canWrite ? 'flex items-center gap-1' : 'hidden'}>
                                     <Button
                                         variant="ghost"
                                         size="icon"

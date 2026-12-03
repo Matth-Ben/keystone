@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/form'
 import { toast } from 'sonner'
 import { updateOrganization, OrganizationDetails } from '@/lib/actions/organizations'
+import { unwrap } from '@/lib/action-result'
 import { Separator } from '@/components/ui/separator'
 import { LogoUpload } from '@/components/organization/logo-upload'
 
@@ -54,19 +55,13 @@ export function OrganizationDetailsForm({ organization }: OrganizationDetailsFor
     async function onSubmit(values: z.infer<typeof formSchema>) {
         setIsSubmitting(true)
         try {
-            console.log('Form values to submit:', values)
-
-            const payload = {
+            await updateOrganization(organization.id, {
                 name: values.name,
-                logo_url: values.logo_url || undefined,
-                brand_color: values.brand_color || undefined,
-                description: values.description || undefined,
-                drive_folder_url: values.drive_folder_url || undefined
-            }
-
-            console.log('Payload to send:', payload)
-
-            await updateOrganization(organization.id, payload)
+                logo_url: values.logo_url || null,
+                brand_color: values.brand_color || null,
+                description: values.description || null,
+                drive_folder_url: values.drive_folder_url || null
+            }).then(unwrap)
             toast.success('Organisation mise à jour')
         } catch (error: any) {
             console.error('Update error:', error)
@@ -107,6 +102,7 @@ export function OrganizationDetailsForm({ organization }: OrganizationDetailsFor
                                 <FormLabel>Logo de l'organisation</FormLabel>
                                 <FormControl>
                                     <LogoUpload
+                                        organizationId={organization.id}
                                         currentLogoUrl={field.value}
                                         onLogoChange={(url, color) => {
                                             field.onChange(url)

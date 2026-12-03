@@ -1,10 +1,11 @@
 import { createClient } from '@/lib/supabase/server'
+import { safeRedirectPath } from '@/lib/utils/safe-redirect'
 import { NextResponse } from 'next/server'
 import { type EmailOtpType } from '@supabase/supabase-js'
 
 export async function GET(request: Request) {
     const { searchParams, origin } = new URL(request.url)
-    const next = searchParams.get('next') ?? '/clients'
+    const next = safeRedirectPath(searchParams.get('next'))
 
     const forwardedHost = request.headers.get('x-forwarded-host')
     const isLocalEnv = process.env.NODE_ENV === 'development'

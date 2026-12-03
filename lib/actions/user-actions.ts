@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
+import { runAction, UserError } from '@/lib/action-result'
 
 export interface UserProfile {
     id: string
@@ -19,7 +20,7 @@ export async function getUserProfile(): Promise<UserProfile> {
     const { data: { user }, error: authError } = await supabase.auth.getUser()
 
     if (authError || !user) {
-        throw new Error('Non authentifié')
+        throw new UserError('Non authentifié')
     }
 
     // Get profile data from profiles table
@@ -44,7 +45,11 @@ export async function getUserProfile(): Promise<UserProfile> {
 /**
  * Update user profile (name and avatar)
  */
-export async function updateUserProfile(data: {
+export async function updateUserProfile(...args: Parameters<typeof updateUserProfileImpl>) {
+    return runAction(() => updateUserProfileImpl(...args))
+}
+
+async function updateUserProfileImpl(data: {
     full_name: string
     avatar_url?: string
 }) {
@@ -53,7 +58,7 @@ export async function updateUserProfile(data: {
     const { data: { user }, error: authError } = await supabase.auth.getUser()
 
     if (authError || !user) {
-        throw new Error('Non authentifié')
+        throw new UserError('Non authentifié')
     }
 
     // Update profile in profiles table
@@ -67,7 +72,7 @@ export async function updateUserProfile(data: {
 
     if (error) {
         console.error('Error updating profile:', error)
-        throw new Error('Erreur lors de la mise à jour du profil')
+        throw new UserError('Erreur lors de la mise à jour du profil')
     }
 
     revalidatePath('/settings')
@@ -77,7 +82,11 @@ export async function updateUserProfile(data: {
 /**
  * Update user password
  */
-export async function updateUserPassword(data: {
+export async function updateUserPassword(...args: Parameters<typeof updateUserPasswordImpl>) {
+    return runAction(() => updateUserPasswordImpl(...args))
+}
+
+async function updateUserPasswordImpl(data: {
     currentPassword: string
     newPassword: string
 }) {
@@ -86,7 +95,7 @@ export async function updateUserPassword(data: {
     const { data: { user }, error: authError } = await supabase.auth.getUser()
 
     if (authError || !user) {
-        throw new Error('Non authentifié')
+        throw new UserError('Non authentifié')
     }
 
     // Verify current password by attempting to sign in
@@ -96,7 +105,7 @@ export async function updateUserPassword(data: {
     })
 
     if (signInError) {
-        throw new Error('Mot de passe actuel incorrect')
+        throw new UserError('Mot de passe actuel incorrect')
     }
 
     // Update password
@@ -106,7 +115,7 @@ export async function updateUserPassword(data: {
 
     if (updateError) {
         console.error('Error updating password:', updateError)
-        throw new Error('Erreur lors de la mise à jour du mot de passe')
+        throw new UserError('Erreur lors de la mise à jour du mot de passe')
     }
 
     return { success: true }

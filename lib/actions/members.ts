@@ -5,6 +5,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requireOrgRole, assertCanManageMembers } from '@/lib/rbac'
 import { revalidatePath } from 'next/cache'
 import { sendInvitationEmail } from '@/lib/email'
+import { emailSchema, memberRoleSchema, parseInput } from '@/lib/validation'
+import { runAction, UserError } from '@/lib/action-result'
 
 export async function getOrganizationMembers(organizationId: string) {
     const supabase = await createClient()
@@ -14,7 +16,7 @@ export async function getOrganizationMembers(organizationId: string) {
     } = await supabase.auth.getUser()
 
     if (!user) {
-        throw new Error('Non authentifié')
+        throw new UserError('Non authentifié')
     }
 
     // Vérifier que l'utilisateur est membre de l'organisation
@@ -33,7 +35,7 @@ export async function getOrganizationMembers(organizationId: string) {
 
     if (!membership) {
         console.error(`Membership check failed for user ${user.id} in org ${organizationId}`)
-        throw new Error('Vous n\'êtes pas membre de cette organisation')
+        throw new UserError('Vous n\'êtes pas membre de cette organisation')
     }
 
     // Récupérer les membres avec leurs informations utilisateur
@@ -52,7 +54,7 @@ export async function getOrganizationMembers(organizationId: string) {
 
     if (error) {
         console.error('Error fetching members:', error)
-        throw new Error('Erreur lors de la récupération des membres')
+        throw new UserError('Erreur lors de la récupération des membres')
     }
 
     // Récupérer les infos utilisateurs (email, nom)
@@ -83,7 +85,11 @@ export async function getOrganizationMembers(organizationId: string) {
     return enrichedMembers
 }
 
-export async function updateMemberRole(
+export async function updateMemberRole(...args: Parameters<typeof updateMemberRoleImpl>) {
+    return runAction(() => updateMemberRoleImpl(...args))
+}
+
+async function updateMemberRoleImpl(
     memberId: string,
     newRole: 'admin' | 'member' | 'restricted'
 ) {
@@ -94,11 +100,12 @@ export async function updateMemberRole(
     } = await supabase.auth.getUser()
 
     if (!user) {
-        throw new Error('Non authentifié')
+        throw new UserError('Non authentifié')
     }
 
     // Utiliser admin client pour lire et modifier
     const adminClient = createAdminClient() as any
+    newRole = parseInput(memberRoleSchema, newRole)
 
     // Récupérer le membre à modifier
     const { data: memberToUpdate } = await adminClient
@@ -108,7 +115,7 @@ export async function updateMemberRole(
         .single()
 
     if (!memberToUpdate) {
-        throw new Error('Membre non trouvé')
+        throw new UserError('Membre non trouvé')
     }
 
     // Vérifier que l'utilisateur actuel est admin de l'organisation
@@ -121,7 +128,7 @@ export async function updateMemberRole(
         .single()
 
     if (!currentUserMembership || currentUserMembership.role !== 'admin') {
-        throw new Error('Seuls les admins peuvent modifier les rôles')
+        throw new UserError('Seuls les admins peuvent modifier les rôles')
     }
 
     // Vérifier qu'on ne dégrade pas le dernier admin
@@ -133,7 +140,7 @@ export async function updateMemberRole(
             .eq('role', 'admin')
 
         if (count === 1) {
-            throw new Error('Impossible de modifier le dernier admin de l\'organisation')
+            throw new UserError('Impossible de modifier le dernier admin de l\'organisation')
         }
     }
 
@@ -145,13 +152,17 @@ export async function updateMemberRole(
 
     if (error) {
         console.error('Error updating member role:', error)
-        throw new Error('Erreur lors de la mise à jour du rôle')
+        throw new UserError('Erreur lors de la mise à jour du rôle')
     }
 
     return { success: true }
 }
 
-export async function removeMember(memberId: string) {
+export async function removeMember(...args: Parameters<typeof removeMemberImpl>) {
+    return runAction(() => removeMemberImpl(...args))
+}
+
+async function removeMemberImpl(memberId: string) {
     const supabase = await createClient()
 
     const {
@@ -159,7 +170,7 @@ export async function removeMember(memberId: string) {
     } = await supabase.auth.getUser()
 
     if (!user) {
-        throw new Error('Non authentifié')
+        throw new UserError('Non authentifié')
     }
 
     const adminClient = createAdminClient() as any
@@ -172,7 +183,7 @@ export async function removeMember(memberId: string) {
         .single()
 
     if (!memberToRemove) {
-        throw new Error('Membre non trouvé')
+        throw new UserError('Membre non trouvé')
     }
 
     // Vérifier que l'utilisateur actuel est admin
@@ -184,19 +195,20 @@ export async function removeMember(memberId: string) {
         .single()
 
     if (!currentUserMembership || currentUserMembership.role !== 'admin') {
-        throw new Error('Seuls les admins peuvent retirer des membres')
+        throw new UserError('Seuls les admins peuvent retirer des membres')
     }
 
     // Vérifier qu'on ne retire pas le dernier admin
     if (memberToRemove.role === 'admin') {
-        const { count } = await supabase
+        // Client admin : la RLS ne montre que sa propre ligne
+        const { count } = await adminClient
             .from('organization_members')
             .select('*', { count: 'exact', head: true })
             .eq('organization_id', memberToRemove.organization_id)
             .eq('role', 'admin')
 
         if (count === 1) {
-            throw new Error('Impossible de retirer le dernier admin de l\'organisation')
+            throw new UserError('Impossible de retirer le dernier admin de l\'organisation')
         }
     }
 
@@ -208,7 +220,7 @@ export async function removeMember(memberId: string) {
 
     if (error) {
         console.error('Error removing member:', error)
-        throw new Error('Erreur lors du retrait du membre')
+        throw new UserError('Erreur lors du retrait du membre')
     }
 
     revalidatePath('/organization')
@@ -229,17 +241,24 @@ export async function getInvitations(organizationId: string) {
         .gt('expires_at', new Date().toISOString())
         .order('created_at', { ascending: false })
 
-    if (error) throw new Error('Erreur lors de la récupération des invitations')
+    if (error) throw new UserError('Erreur lors de la récupération des invitations')
     return data as { id: string; email: string; role: string; created_at: string; expires_at: string }[]
 }
 
-export async function inviteMember(
+export async function inviteMember(...args: Parameters<typeof inviteMemberImpl>) {
+    return runAction(() => inviteMemberImpl(...args))
+}
+
+async function inviteMemberImpl(
     organizationId: string,
     email: string,
     role: 'admin' | 'member' | 'restricted'
 ) {
     const { userId, role: currentUserRole } = await requireOrgRole(organizationId)
     assertCanManageMembers(currentUserRole)
+
+    email = parseInput(emailSchema, email)
+    role = parseInput(memberRoleSchema, role)
 
     const adminClient = createAdminClient() as any
 
@@ -254,7 +273,7 @@ export async function inviteMember(
         .maybeSingle()
 
     if (existing) {
-        throw new Error('Une invitation est déjà en attente pour cet email')
+        throw new UserError('Une invitation est déjà en attente pour cet email')
     }
 
     const token = crypto.randomUUID()
@@ -274,7 +293,7 @@ export async function inviteMember(
 
     if (error) {
         console.error('Error creating invitation:', error)
-        throw new Error('Erreur lors de la création de l\'invitation')
+        throw new UserError('Erreur lors de la création de l\'invitation')
     }
 
     const inviteUrl = `${process.env.NEXT_PUBLIC_APP_URL}/invite/${token}`
@@ -287,6 +306,7 @@ export async function inviteMember(
         .single()
 
     // Envoyer l'email d'invitation (on ne throw pas si ça échoue pour ne pas bloquer)
+    let emailSent = true
     try {
         await sendInvitationEmail({
             to: email,
@@ -296,13 +316,18 @@ export async function inviteMember(
         })
     } catch (emailError) {
         console.error('Failed to send invitation email:', emailError)
+        emailSent = false
     }
 
     revalidatePath('/organization')
-    return { inviteUrl }
+    return { inviteUrl, emailSent }
 }
 
-export async function cancelInvitation(invitationId: string) {
+export async function cancelInvitation(...args: Parameters<typeof cancelInvitationImpl>) {
+    return runAction(() => cancelInvitationImpl(...args))
+}
+
+async function cancelInvitationImpl(invitationId: string) {
     const adminClient = createAdminClient() as any
 
     const { data: invitation } = await adminClient
@@ -311,7 +336,7 @@ export async function cancelInvitation(invitationId: string) {
         .eq('id', invitationId)
         .single()
 
-    if (!invitation) throw new Error('Invitation non trouvée')
+    if (!invitation) throw new UserError('Invitation non trouvée')
 
     const { role } = await requireOrgRole(invitation.organization_id)
     assertCanManageMembers(role)
@@ -321,17 +346,21 @@ export async function cancelInvitation(invitationId: string) {
         .update({ status: 'declined' })
         .eq('id', invitationId)
 
-    if (error) throw new Error('Erreur lors de l\'annulation de l\'invitation')
+    if (error) throw new UserError('Erreur lors de l\'annulation de l\'invitation')
 
     revalidatePath('/settings/members')
     return { success: true }
 }
 
-export async function acceptInvitation(token: string) {
+export async function acceptInvitation(...args: Parameters<typeof acceptInvitationImpl>) {
+    return runAction(() => acceptInvitationImpl(...args))
+}
+
+async function acceptInvitationImpl(token: string) {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
 
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     const adminClient = createAdminClient() as any
 
@@ -343,8 +372,8 @@ export async function acceptInvitation(token: string) {
         .gt('expires_at', new Date().toISOString())
         .single()
 
-    if (!invitation) throw new Error('Invitation invalide ou expirée')
-    if (invitation.email !== user.email) throw new Error('Cette invitation est destinée à une autre adresse email')
+    if (!invitation) throw new UserError('Invitation invalide ou expirée')
+    if (invitation.email.toLowerCase() !== user.email?.toLowerCase()) throw new UserError('Cette invitation est destinée à une autre adresse email')
 
     // Ajouter à l'organisation
     const { error: memberError } = await adminClient
@@ -356,7 +385,7 @@ export async function acceptInvitation(token: string) {
         })
 
     if (memberError && memberError.code !== '23505') {
-        throw new Error('Erreur lors de l\'ajout à l\'organisation')
+        throw new UserError('Erreur lors de l\'ajout à l\'organisation')
     }
 
     // Marquer l'invitation comme acceptée

@@ -18,7 +18,9 @@ import { useAppStore } from '@/lib/store/app-store'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { CreateSecretDialog } from '@/components/secrets/create-secret-dialog'
-import { getUserProfile, type UserProfile } from '@/lib/actions/user-actions'
+import { getUserProfile } from '@/lib/actions/user-actions'
+import { clearOrganizationCookie } from '@/lib/actions/organization-cookie'
+import { useModKey } from '@/hooks/use-mod-key'
 
 interface TopbarProps {
     onOpenSearch: () => void
@@ -32,6 +34,7 @@ export function Topbar({ onOpenSearch }: TopbarProps) {
     const router = useRouter()
     const supabase = createClient()
     const { setTheme } = useTheme()
+    const modKey = useModKey()
 
     useEffect(() => {
         // Always fetch fresh profile on mount to sync store
@@ -54,6 +57,12 @@ export function Topbar({ onOpenSearch }: TopbarProps) {
         setLoading(true)
         try {
             await supabase.auth.signOut()
+            // Rien du compte ne doit rester dans ce navigateur
+            await clearOrganizationCookie()
+            useAppStore.getState().clearRecents()
+            useAppStore.getState().setUserProfile(null)
+            useAppStore.getState().setFavorites([])
+            useAppStore.getState().setCurrentOrganization(null)
             toast.success('Déconnexion réussie')
             router.push('/login')
             router.refresh()
@@ -100,7 +109,7 @@ export function Topbar({ onOpenSearch }: TopbarProps) {
                 <Search className="mr-2 h-4 w-4" />
                 <span>Rechercher...</span>
                 <kbd className="ml-auto pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
-                    <span className="text-xs">⌘</span>K
+                    <span className="text-xs">{modKey}</span>K
                 </kbd>
             </Button>
 
@@ -121,13 +130,13 @@ export function Topbar({ onOpenSearch }: TopbarProps) {
                     size="sm"
                     className="hidden sm:flex gap-1.5"
                     onClick={() => setCreateSecretOpen(true)}
-                    title="Ajouter un secret (⌘J)"
+                    title={`Ajouter un secret (${modKey} J)`}
                 >
                     <Plus className="h-4 w-4" />
                     <span className="hidden lg:inline">Ajouter un secret</span>
                     <span className="lg:hidden">Ajouter</span>
                     <kbd className="hidden xl:inline-flex pointer-events-none h-5 select-none items-center gap-1 rounded border bg-white/20 px-1.5 font-mono text-[10px] font-medium text-white ml-1 opacity-80">
-                        <span className="text-xs">⌘</span>J
+                        <span className="text-xs">{modKey}</span>J
                     </kbd>
                 </Button>
                 {/* Mobile version of add button */}

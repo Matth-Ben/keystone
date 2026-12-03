@@ -52,7 +52,7 @@ export default async function InvitePage({ params }: PageProps) {
     }
 
     // Email mismatch
-    if (user.email !== invitation.email) {
+    if (user.email?.toLowerCase() !== invitation.email.toLowerCase()) {
         return (
             <div className="flex min-h-screen items-center justify-center">
                 <div className="text-center space-y-3 max-w-sm">
@@ -70,16 +70,15 @@ export default async function InvitePage({ params }: PageProps) {
     }
 
     // Accepter automatiquement l'invitation
-    try {
-        const { organizationId } = await acceptInvitation(token)
-        redirect(`/auth/set-org?orgId=${organizationId}&next=/clients`)
-    } catch {
+    // redirect() lève une exception : il doit rester en dehors du try
+    const accepted = await acceptInvitation(token)
+    if (!accepted.ok) {
         return (
             <div className="flex min-h-screen items-center justify-center">
                 <div className="text-center space-y-3">
                     <h1 className="text-2xl font-bold">Erreur</h1>
                     <p className="text-muted-foreground">
-                        Une erreur est survenue lors de l'acceptation de l'invitation.
+                        {accepted.error}
                     </p>
                     <Button asChild variant="outline">
                         <a href="/clients">Retour à l'accueil</a>
@@ -88,4 +87,6 @@ export default async function InvitePage({ params }: PageProps) {
             </div>
         )
     }
+
+    redirect(`/auth/set-org?orgId=${accepted.data.organizationId}&next=/clients`)
 }

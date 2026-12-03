@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { MoreHorizontal, Trash2, Edit } from 'lucide-react'
 import { deleteClient, Client } from '@/lib/actions/clients'
+import { unwrap } from '@/lib/action-result'
 import { Button } from '@/components/ui/button'
 import {
     DropdownMenu,
@@ -34,11 +35,11 @@ export function ClientActions({ client, role }: { client: Client; role: OrgRole 
 
     const handleDelete = async () => {
         try {
-            await deleteClient(client.id)
+            await deleteClient(client.id).then(unwrap)
             toast.success('Client supprimé')
             router.push('/clients')
         } catch (error) {
-            toast.error('Erreur lors de la suppression')
+            toast.error(error instanceof Error ? error.message : 'Erreur lors de la suppression')
         }
     }
 
@@ -83,7 +84,7 @@ export function ClientActions({ client, role }: { client: Client; role: OrgRole 
                     <AlertDialogHeader>
                         <AlertDialogTitle>Êtes-vous sûr ?</AlertDialogTitle>
                         <AlertDialogDescription>
-                            Cette action est irréversible. Elle supprimera définitivement ce client et toutes ses données associées.
+                            Ce client, ses projets et ses secrets disparaîtront de l&apos;application.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

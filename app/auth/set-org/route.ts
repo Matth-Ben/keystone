@@ -2,11 +2,12 @@
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { type NextRequest } from 'next/server'
+import { safeRedirectPath } from '@/lib/utils/safe-redirect'
 
 export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams
     const orgId = searchParams.get('orgId')
-    const next = searchParams.get('next') || '/clients'
+    const next = safeRedirectPath(searchParams.get('next'))
 
     if (orgId) {
         const cookieStore = await cookies()

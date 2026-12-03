@@ -1,10 +1,12 @@
 'use server'
 
-import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { encrypt, decrypt } from '@/lib/vault'
 import { revalidatePath } from 'next/cache'
-import { requireOrgRole, assertCanWrite, assertCanDelete, assertCanRevealSecrets } from '@/lib/rbac'
+import { requireOrgRole, assertCanWrite, assertCanDelete, assertCanRevealSecrets, type OrgRole } from '@/lib/rbac'
+import { requireUser, getMemberships, requireSecretAccess, assertSecretLinks } from '@/lib/access'
+import { secretSchema, parseInput } from '@/lib/validation'
+import { runAction, UserError } from '@/lib/action-result'
 
 export type SecretType = 'ssh' | 'ftp' | 'db' | 'cms' | 'api' | 'other'
 
@@ -27,7 +29,9 @@ export interface Secret {
     created_by?: string
 }
 
-// Schéma pour la création/édition
+export type SecretWithClient = Secret & { clients: { id: string; name: string } | null }
+
+// En modification : un champ absent est inchangé, un champ à null est effacé.
 export interface SecretFormData {
     organization_id?: string | null
     client_id?: string | null
@@ -35,17 +39,17 @@ export interface SecretFormData {
     type: SecretType
     title: string
     password?: string // Optionnel en édition
-    username?: string
-    host?: string
-    port?: number
-    url?: string
-    db_name?: string
+    username?: string | null
+    host?: string | null
+    port?: number | null
+    url?: string | null
+    db_name?: string | null
     tags?: string[]
-    notes?: string
+    notes?: string | null
 }
 
-// Colonnes nécessaires pour l'affichage et l'édition des secrets
-const SECRET_LIST_COLUMNS = `
+// Colonnes envoyées au navigateur : jamais encrypted_password
+const SECRET_COLUMNS = `
     id,
     organization_id,
     client_id,
@@ -57,235 +61,145 @@ const SECRET_LIST_COLUMNS = `
     port,
     url,
     db_name,
+    tags,
     notes,
     created_at,
+    updated_at,
     clients (
         id,
         name
     )
 `
 
+function revalidateSecretPages(...clientIds: (string | null | undefined)[]) {
+    for (const clientId of new Set(clientIds)) {
+        if (clientId) revalidatePath(`/clients/${clientId}`)
+    }
+    revalidatePath('/secrets')
+}
+
 export async function getAllSecrets(organizationId: string): Promise<{
-    secrets: (Secret & { clients: { id: string; name: string } | null })[]
-    role: import('@/lib/rbac').OrgRole
+    secrets: SecretWithClient[]
+    role: OrgRole
 }> {
-    const adminClient = createAdminClient() as any
-
-    // Paralléliser : vérification du rôle + récupération des secrets
-    const [membership, secretsResult] = await Promise.all([
-        requireOrgRole(organizationId),
-        adminClient
-            .from('secrets')
-            .select(SECRET_LIST_COLUMNS)
-            .eq('organization_id', organizationId)
-            .is('deleted_at', null)
-            .order('created_at', { ascending: false })
-    ])
-
-    if (secretsResult.error) {
-        console.error('Error fetching all secrets:', secretsResult.error)
-        throw new Error('Erreur lors du chargement des secrets')
-    }
-
-    return {
-        secrets: secretsResult.data as (Secret & { clients: { id: string; name: string } | null })[],
-        role: membership.role
-    }
-}
-
-// Récupérer tous les secrets de l'utilisateur (personnels + organisations)
-export async function getAllUserSecrets(): Promise<(Secret & { clients: { id: string; name: string } | null })[]> {
-    // 1. Authentification
-    const supabase = await createClient() as any
-    const { data: { user } } = await supabase.auth.getUser()
-
-    if (!user) throw new Error('Non authentifié')
-
-    const adminClient = createAdminClient() as any
-
-    // 2. Récupérer les organisations de l'utilisateur
-    const { data: memberships } = await adminClient
-        .from('organization_members')
-        .select('organization_id')
-        .eq('user_id', user.id)
-
-    const orgIds = memberships?.map((m: { organization_id: string }) => m.organization_id) || []
-
-    // 3. Paralléliser : secrets personnels + secrets des organisations
-    const queries: Promise<any>[] = [
-        // Secrets personnels
-        adminClient
-            .from('secrets')
-            .select(SECRET_LIST_COLUMNS)
-            .is('organization_id', null)
-            .eq('created_by', user.id)
-            .is('deleted_at', null)
-    ]
-
-    // Secrets des organisations (si l'utilisateur en a)
-    if (orgIds.length > 0) {
-        queries.push(
-            adminClient
-                .from('secrets')
-                .select(SECRET_LIST_COLUMNS)
-                .in('organization_id', orgIds)
-                .is('deleted_at', null)
-        )
-    }
-
-    const results = await Promise.all(queries)
-
-    const personalResult = results[0]
-    if (personalResult.error) {
-        console.error('Error fetching personal secrets:', personalResult.error)
-        throw new Error('Erreur lors du chargement des secrets personnels')
-    }
-
-    let orgSecrets: any[] = []
-    if (results[1]) {
-        if (results[1].error) {
-            console.error('Error fetching org secrets:', results[1].error)
-            throw new Error('Erreur lors du chargement des secrets')
-        }
-        orgSecrets = results[1].data || []
-    }
-
-    // 4. Combiner et trier par date de création
-    const allSecrets = [...(personalResult.data || []), ...orgSecrets]
-    allSecrets.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-
-    return allSecrets as (Secret & { clients: { id: string; name: string } | null })[]
-}
-
-export async function getSecrets(clientId: string): Promise<Secret[]> {
-    // 1. Vérifier que l'utilisateur a accès à l'organisation du client
-    const orgId = await getOrgIdFromClient(clientId)
-    await requireOrgRole(orgId)
-
-    // 2. Récupération données (Admin Client pour contourner RLS)
+    // Le rôle est vérifié avant de lire quoi que ce soit
+    const { role } = await requireOrgRole(organizationId)
     const adminClient = createAdminClient() as any
 
     const { data, error } = await adminClient
         .from('secrets')
-        .select('id, client_id, type, title, username, host, port, url, db_name, tags, notes, created_at, updated_at')
+        .select(SECRET_COLUMNS)
+        .eq('organization_id', organizationId)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
+
+    if (error) {
+        console.error('Error fetching all secrets:', error)
+        throw new UserError('Erreur lors du chargement des secrets')
+    }
+
+    return { secrets: data as SecretWithClient[], role }
+}
+
+// Récupérer tous les secrets de l'utilisateur (personnels + organisations)
+export async function getAllUserSecrets(): Promise<SecretWithClient[]> {
+    const user = await requireUser()
+    const orgIds = (await getMemberships(user.id)).map((m) => m.organization_id)
+    const adminClient = createAdminClient() as any
+
+    const base = () => adminClient.from('secrets').select(SECRET_COLUMNS).is('deleted_at', null)
+
+    const results = await Promise.all([
+        base().is('organization_id', null).eq('created_by', user.id),
+        ...(orgIds.length > 0 ? [base().in('organization_id', orgIds)] : []),
+    ])
+
+    const failed = results.find((r: any) => r.error)
+    if (failed) {
+        console.error('Error fetching user secrets:', failed.error)
+        throw new UserError('Erreur lors du chargement des secrets')
+    }
+
+    const secrets = results.flatMap((r: any) => r.data || []) as SecretWithClient[]
+    return secrets.sort((a, b) => b.created_at.localeCompare(a.created_at))
+}
+
+export async function getSecrets(clientId: string): Promise<SecretWithClient[]> {
+    const adminClient = createAdminClient() as any
+
+    const { data: client } = await adminClient
+        .from('clients')
+        .select('organization_id')
+        .eq('id', clientId)
+        .is('deleted_at', null)
+        .single()
+
+    if (!client) throw new UserError('Client introuvable')
+    await requireOrgRole(client.organization_id)
+
+    const { data, error } = await adminClient
+        .from('secrets')
+        .select(SECRET_COLUMNS)
         .eq('client_id', clientId)
+        .eq('organization_id', client.organization_id)
         .is('deleted_at', null)
         .order('created_at', { ascending: false })
 
     if (error) {
         console.error('Error fetching secrets:', error)
-        throw new Error('Erreur lors du chargement des secrets')
+        throw new UserError('Erreur lors du chargement des secrets')
     }
 
-    return data as Secret[]
+    return data as SecretWithClient[]
 }
 
-export async function getSecretDetails(secretId: string): Promise<Secret> {
-    // 1. Authentification
-    const supabase = await createClient() as any
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
-
-    // 2. Récupération données (Admin Client pour contourner RLS)
+export async function getSecretDetails(secretId: string): Promise<SecretWithClient & { role: OrgRole }> {
+    const { role } = await requireSecretAccess(secretId)
     const adminClient = createAdminClient() as any
 
     const { data, error } = await adminClient
         .from('secrets')
-        .select('*')
+        .select(SECRET_COLUMNS)
         .eq('id', secretId)
         .single()
 
-    if (error || !data) {
-        throw new Error('Secret introuvable')
-    }
+    if (error || !data) throw new UserError('Secret introuvable')
 
-    // 3. Vérification d'accès
-    if (!data.organization_id) {
-        // Secret personnel : vérifier que l'utilisateur est le créateur
-        if (data.created_by !== user.id) {
-            throw new Error('Accès non autorisé')
-        }
-    } else {
-        // Secret d'organisation : vérifier l'appartenance
-        await requireOrgRole(data.organization_id)
-    }
-
-    return data as Secret
+    // Sur un secret personnel, le créateur a tous les droits
+    return { ...data, role: role ?? 'admin' }
 }
 
-async function getOrgIdFromClient(clientId: string): Promise<string> {
-    const adminClient = createAdminClient() as any
-    const { data, error } = await adminClient
-        .from('clients')
-        .select('organization_id')
-        .eq('id', clientId)
-        .single()
-    if (error || !data) throw new Error('Client introuvable')
-    return data.organization_id
+export async function createSecret(...args: Parameters<typeof createSecretImpl>) {
+    return runAction(() => createSecretImpl(...args))
 }
 
-async function getOrgIdFromSecret(secretId: string): Promise<string | null> {
-    const adminClient = createAdminClient() as any
-    const { data, error } = await adminClient
-        .from('secrets')
-        .select('organization_id, created_by')
-        .eq('id', secretId)
-        .single()
-    if (error || !data) throw new Error('Secret introuvable')
-    return data.organization_id
-}
+async function createSecretImpl(input: SecretFormData) {
+    const user = await requireUser()
+    const data = parseInput(secretSchema, input)
+    if (!data.password) throw new UserError('Le mot de passe/clé est requis')
 
-// Vérifie si l'utilisateur peut accéder à un secret (personnel ou via organisation)
-async function assertSecretAccess(secretId: string, userId: string): Promise<{ isPersonal: boolean; orgId: string | null }> {
-    const adminClient = createAdminClient() as any
-    const { data, error } = await adminClient
-        .from('secrets')
-        .select('organization_id, created_by')
-        .eq('id', secretId)
-        .single()
-
-    if (error || !data) throw new Error('Secret introuvable')
-
-    // Secret personnel : l'utilisateur doit être le créateur
-    if (!data.organization_id) {
-        if (data.created_by !== userId) {
-            throw new Error('Accès non autorisé')
-        }
-        return { isPersonal: true, orgId: null }
-    }
-
-    // Secret d'organisation : vérification via requireOrgRole
-    return { isPersonal: false, orgId: data.organization_id }
-}
-
-export async function createSecret(data: SecretFormData) {
-    // 1. Authentification
-    const supabase = await createClient() as any
-    const { data: { user } } = await supabase.auth.getUser()
-
-    if (!user) throw new Error('Non authentifié')
-    if (!data.password) throw new Error('Le mot de passe/clé est requis')
-
-    // 2. Vérification du rôle (seulement si organization_id est fourni)
-    if (data.organization_id) {
-        const { role } = await requireOrgRole(data.organization_id)
+    const organizationId = data.organization_id || null
+    if (organizationId) {
+        const { role } = await requireOrgRole(organizationId)
         assertCanWrite(role)
     }
-    // Si pas d'organization_id, c'est un secret personnel - pas de vérification de rôle
+    await assertSecretLinks({
+        organizationId,
+        userId: user.id,
+        clientId: data.client_id,
+        folderId: data.folder_id,
+    })
 
-    // 3. Création (Admin Client pour contourner RLS)
     const adminClient = createAdminClient() as any
-    const encrypted_password = encrypt(data.password)
-
     const { error } = await adminClient
         .from('secrets')
         .insert({
-            organization_id: data.organization_id || null,
+            organization_id: organizationId,
             client_id: data.client_id || null,
             folder_id: data.folder_id || null,
             type: data.type,
             title: data.title,
-            encrypted_password,
+            encrypted_password: encrypt(data.password),
             username: data.username,
             host: data.host,
             port: data.port,
@@ -293,113 +207,86 @@ export async function createSecret(data: SecretFormData) {
             db_name: data.db_name,
             tags: data.tags,
             notes: data.notes,
-            created_by: user.id
+            created_by: user.id,
         })
 
     if (error) {
         console.error('Error creating secret:', error)
-        throw new Error('Erreur lors de la création du secret')
+        throw new UserError('Erreur lors de la création du secret')
     }
 
-    if (data.client_id) {
-        revalidatePath(`/clients/${data.client_id}`)
-    }
-    revalidatePath('/secrets')
+    revalidateSecretPages(data.client_id)
 }
 
-export async function revealSecret(secretId: string): Promise<string> {
-    // 1. Authentification
-    const supabase = await createClient() as any
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+export async function revealSecret(...args: Parameters<typeof revealSecretImpl>) {
+    return runAction(() => revealSecretImpl(...args))
+}
 
-    // 2. Vérification d'accès
-    const { isPersonal, orgId } = await assertSecretAccess(secretId, user.id)
+async function revealSecretImpl(secretId: string): Promise<string> {
+    const { role } = await requireSecretAccess(secretId)
+    // Les lecteurs ne peuvent pas révéler les secrets d'organisation
+    if (role) assertCanRevealSecrets(role)
 
-    // Pour les secrets d'organisation, vérifier le rôle (les Lecteurs ne peuvent pas révéler)
-    if (!isPersonal && orgId) {
-        const { role } = await requireOrgRole(orgId)
-        assertCanRevealSecrets(role)
-    }
-    // Pour les secrets personnels, l'utilisateur a le contrôle total
+    // TODO (E-1) : journaliser qui a révélé ce secret
 
-    // TODO: Ajouter un log d'audit ici ("User X revealed Secret Y")
-
-    // 3. Récupération données (Admin Client pour contourner RLS)
     const adminClient = createAdminClient() as any
-
     const { data, error } = await adminClient
         .from('secrets')
         .select('encrypted_password')
         .eq('id', secretId)
         .single()
 
-    if (error || !data) {
-        throw new Error('Secret introuvable')
-    }
+    if (error || !data) throw new UserError('Secret introuvable')
 
     try {
         return decrypt(data.encrypted_password)
     } catch (e) {
         console.error('Decryption failed:', e)
-        throw new Error('Erreur de déchiffrement')
+        throw new UserError('Erreur de déchiffrement')
     }
 }
 
-export async function deleteSecret(secretId: string, clientId?: string | null) {
-    // 1. Authentification
-    const supabase = await createClient() as any
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+export async function deleteSecret(...args: Parameters<typeof deleteSecretImpl>) {
+    return runAction(() => deleteSecretImpl(...args))
+}
 
-    // 2. Vérification d'accès
-    const { isPersonal, orgId } = await assertSecretAccess(secretId, user.id)
+async function deleteSecretImpl(secretId: string) {
+    const { role, secret } = await requireSecretAccess(secretId)
+    if (role) assertCanDelete(role)
 
-    // Pour les secrets d'organisation, vérifier le rôle (admin seulement)
-    if (!isPersonal && orgId) {
-        const { role } = await requireOrgRole(orgId)
-        assertCanDelete(role)
-    }
-    // Pour les secrets personnels, l'utilisateur a le contrôle total
-
-    // 3. Soft delete (Admin Client pour contourner RLS)
+    // Suppression logique : la ligne est conservée
     const adminClient = createAdminClient() as any
-
     const { error } = await adminClient
         .from('secrets')
         .update({ deleted_at: new Date().toISOString() })
         .eq('id', secretId)
 
-    if (error) {
-        throw new Error('Erreur lors de la suppression')
-    }
+    if (error) throw new UserError('Erreur lors de la suppression')
 
-    if (clientId) {
-        revalidatePath(`/clients/${clientId}`)
-    }
-    revalidatePath('/secrets')
+    revalidateSecretPages(secret.client_id)
 }
 
-export async function updateSecret(secretId: string, data: Partial<SecretFormData>, clientId?: string | null) {
-    // 1. Authentification
-    const supabase = await createClient() as any
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new Error('Non authentifié')
+export async function updateSecret(...args: Parameters<typeof updateSecretImpl>) {
+    return runAction(() => updateSecretImpl(...args))
+}
 
-    // 2. Vérification d'accès
-    const { isPersonal, orgId } = await assertSecretAccess(secretId, user.id)
+async function updateSecretImpl(secretId: string, input: Partial<SecretFormData>) {
+    const { user, role, secret } = await requireSecretAccess(secretId)
+    if (role) assertCanWrite(role)
 
-    // Pour les secrets d'organisation, vérifier le rôle
-    if (!isPersonal && orgId) {
-        const { role } = await requireOrgRole(orgId)
-        assertCanWrite(role)
-    }
-    // Pour les secrets personnels, l'utilisateur a le contrôle total
+    const data = parseInput(secretSchema.partial(), input)
 
-    // 3. Mise à jour (Admin Client pour contourner RLS)
-    const adminClient = createAdminClient() as any
+    // L'organisation d'un secret ne change pas (pas de transfert).
+    // Les liens inchangés ne sont pas revérifiés, pour ne pas bloquer une édition.
+    await assertSecretLinks({
+        organizationId: secret.organization_id,
+        userId: user.id,
+        clientId: data.client_id === secret.client_id ? null : data.client_id,
+        folderId: data.folder_id === secret.folder_id ? null : data.folder_id,
+    })
 
-    const updateData: any = {
+    // Les clés à undefined sont ignorées par Supabase
+    const updateData: Record<string, unknown> = {
         title: data.title,
         type: data.type,
         username: data.username,
@@ -409,16 +296,16 @@ export async function updateSecret(secretId: string, data: Partial<SecretFormDat
         db_name: data.db_name,
         tags: data.tags,
         notes: data.notes,
-        client_id: data.client_id === undefined ? undefined : (data.client_id || null),
-        folder_id: data.folder_id === undefined ? undefined : (data.folder_id || null),
-        updated_at: new Date().toISOString()
+        client_id: data.client_id,
+        folder_id: data.folder_id,
+        updated_at: new Date().toISOString(),
     }
 
-    // Si un nouveau mot de passe est fourni, on le chiffre
     if (data.password) {
         updateData.encrypted_password = encrypt(data.password)
     }
 
+    const adminClient = createAdminClient() as any
     const { error } = await adminClient
         .from('secrets')
         .update(updateData)
@@ -426,11 +313,8 @@ export async function updateSecret(secretId: string, data: Partial<SecretFormDat
 
     if (error) {
         console.error('Error updating secret:', error)
-        throw new Error('Erreur lors de la modification')
+        throw new UserError('Erreur lors de la modification')
     }
 
-    if (clientId) {
-        revalidatePath(`/clients/${clientId}`)
-    }
-    revalidatePath('/secrets')
+    revalidateSecretPages(secret.client_id, data.client_id)
 }

@@ -41,6 +41,7 @@ export function SidebarResourceLink({
 
         // Naviguer vers la ressource
         router.push(`/${resourceType}s/${resourceId}`)
+        router.refresh()
     }
 
     const Icon = type === 'favorite' ? Star : Clock

@@ -109,8 +109,10 @@ export const useAppStore = create<AppStore>()(
         }),
         {
             name: 'keystone-app-storage',
+            // L'organisation active n'est pas persistée : le cookie fait foi
+            version: 1,
+            migrate: (persisted: any) => ({ recents: persisted?.recents ?? [], userProfile: null }) as any,
             partialize: (state) => ({
-                currentOrganization: state.currentOrganization,
                 recents: state.recents,
                 userProfile: state.userProfile,
             }),

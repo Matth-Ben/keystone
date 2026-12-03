@@ -49,11 +49,6 @@ export default async function ProjectPage({ params }: PageProps) {
                             </div>
                             <div>
                                 <h1 className="text-3xl font-bold tracking-tight">{project.name}</h1>
-                                {project.description && (
-                                    <p className="text-sm text-muted-foreground line-clamp-1">
-                                        {project.description}
-                                    </p>
-                                )}
                             </div>
                         </div>
                     </div>

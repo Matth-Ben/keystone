@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { toast } from 'sonner'
 import { revealSecret, getSecretDetails, Secret } from '@/lib/actions/secrets'
+import { unwrap } from '@/lib/action-result'
 import { CreateSecretDialog } from './create-secret-dialog'
 
 interface ViewSecretDialogProps {
@@ -28,7 +29,7 @@ export function ViewSecretDialog({
     onOpenChange,
     secretId,
 }: ViewSecretDialogProps) {
-    const [secret, setSecret] = useState<Secret | null>(null)
+    const [secret, setSecret] = useState<(Secret & { role?: string }) | null>(null)
     const [loading, setLoading] = useState(false)
     // decryptedPassword stores the actual cleartext password once fetched
     const [decryptedPassword, setDecryptedPassword] = useState<string | null>(null)
@@ -41,6 +42,8 @@ export function ViewSecretDialog({
 
     useEffect(() => {
         if (open && secretId) {
+            // Ne pas montrer le secret consulté précédemment
+            setSecret(null)
             setLoading(true)
             setDecryptedPassword(null)
             setShowPassword(false)
@@ -48,12 +51,9 @@ export function ViewSecretDialog({
             getSecretDetails(secretId)
                 .then(data => {
                     setSecret(data)
-                    // Prefetch password immediately
-                    revealSecret(secretId)
-                        .then(pwd => setDecryptedPassword(pwd))
-                        .catch(console.error)
+                    // Le mot de passe n'est déchiffré qu'à la demande
                 })
-                .catch((err) => {
+                .catch(() => {
                     toast.error("Impossible de charger le secret")
                     onOpenChange(false)
                 })
@@ -73,7 +73,7 @@ export function ViewSecretDialog({
 
         try {
             setCopyingPassword(true)
-            const pwd = decryptedPassword || await revealSecret(secret.id)
+            const pwd = decryptedPassword || unwrap(await revealSecret(secret.id))
             if (!decryptedPassword) setDecryptedPassword(pwd)
 
             await navigator.clipboard.writeText(pwd)
@@ -81,13 +81,21 @@ export function ViewSecretDialog({
             toast.success("Mot de passe copié !")
             setTimeout(() => setCopiedField(null), 2000)
         } catch (error) {
-            toast.error("Erreur lors de la copie")
+            toast.error(error instanceof Error ? error.message : "Erreur lors de la copie")
         } finally {
             setCopyingPassword(false)
         }
     }
 
-    const toggleShowPassword = () => {
+    const toggleShowPassword = async () => {
+        if (!showPassword && !decryptedPassword && secret) {
+            try {
+                setDecryptedPassword(await revealSecret(secret.id).then(unwrap))
+            } catch {
+                toast.error("Impossible d'afficher le mot de passe")
+                return
+            }
+        }
         setShowPassword(!showPassword)
     }
 
@@ -98,7 +106,9 @@ export function ViewSecretDialog({
     const onEditOpenChange = (open: boolean) => {
         setEditOpen(open)
         if (!open && secretId) {
-            getSecretDetails(secretId).then(setSecret)
+            setDecryptedPassword(null)
+            setShowPassword(false)
+            getSecretDetails(secretId).then(setSecret).catch(console.error)
         }
     }
 
@@ -174,7 +184,7 @@ export function ViewSecretDialog({
                                         readOnly
                                         type={showPassword ? "text" : "password"}
                                         value={decryptedPassword || ""}
-                                        placeholder={!decryptedPassword ? "Déchiffrement..." : ""}
+                                        placeholder={!decryptedPassword ? "••••••••" : ""}
                                     />
                                 </div>
                                 {!showPassword ? (
@@ -223,10 +233,12 @@ export function ViewSecretDialog({
                         <Button variant="ghost" onClick={() => onOpenChange(false)}>
                             Fermer
                         </Button>
-                        <Button onClick={handleEdit}>
-                            <Edit className="mr-2 h-4 w-4" />
-                            Modifier
-                        </Button>
+                        {secret.role !== 'restricted' && (
+                            <Button onClick={handleEdit}>
+                                <Edit className="mr-2 h-4 w-4" />
+                                Modifier
+                            </Button>
+                        )}
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

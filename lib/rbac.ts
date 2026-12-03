@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { UserError } from '@/lib/action-result'
 
 export type OrgRole = 'admin' | 'member' | 'restricted'
 
@@ -14,7 +15,7 @@ export async function requireOrgRole(
         data: { user },
     } = await supabase.auth.getUser()
 
-    if (!user) throw new Error('Non authentifié')
+    if (!user) throw new UserError('Non authentifié')
 
     const { data: membership } = await supabase
         .from('organization_members')
@@ -23,7 +24,7 @@ export async function requireOrgRole(
         .eq('user_id', user.id)
         .maybeSingle() as { data: { role: string } | null, error: unknown }
 
-    if (!membership) throw new Error('Accès refusé à cette organisation')
+    if (!membership) throw new UserError('Accès refusé à cette organisation')
 
     return { userId: user.id, role: membership.role as OrgRole }
 }
@@ -50,30 +51,37 @@ export function canManageMembers(role: OrgRole): boolean {
 
 export function assertCanWrite(role: OrgRole): void {
     if (!canWrite(role)) {
-        throw new Error('Permission refusée : action non autorisée pour votre rôle')
+        throw new UserError('Permission refusée : action non autorisée pour votre rôle')
     }
 }
 
 export function assertCanDelete(role: OrgRole): void {
     if (!canDelete(role)) {
-        throw new Error('Permission refusée : seuls les admins peuvent supprimer')
+        throw new UserError('Permission refusée : seuls les admins peuvent supprimer')
     }
 }
 
 export function assertCanRevealSecrets(role: OrgRole): void {
     if (!canRevealSecrets(role)) {
-        throw new Error('Permission refusée : vous ne pouvez pas révéler les secrets')
+        throw new UserError('Permission refusée : vous ne pouvez pas révéler les secrets')
     }
 }
 
 export function assertCanManageMembers(role: OrgRole): void {
     if (!canManageMembers(role)) {
-        throw new Error('Permission refusée : seuls les admins peuvent gérer les membres')
+        throw new UserError('Permission refusée : seuls les admins peuvent gérer les membres')
+    }
+}
+
+// Import et export manipulent tous les mots de passe en clair : admins seulement
+export function assertCanImportExport(role: OrgRole): void {
+    if (role !== 'admin') {
+        throw new UserError('Permission refusée : seuls les admins peuvent importer ou exporter')
     }
 }
 
 export function assertCanUpdateOrg(role: OrgRole): void {
     if (role !== 'admin') {
-        throw new Error('Permission refusée : seuls les admins peuvent modifier l\'organisation')
+        throw new UserError('Permission refusée : seuls les admins peuvent modifier l\'organisation')
     }
 }

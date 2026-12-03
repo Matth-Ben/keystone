@@ -1,15 +1,14 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { usePathname } from 'next/navigation'
 import { Sidebar } from '@/components/dashboard/sidebar'
 import { Topbar } from '@/components/dashboard/topbar'
 import { GlobalSearch } from '@/components/dashboard/global-search'
-import { useAppStore } from '@/lib/store/app-store'
+import { useAppStore, Favorite, Organization } from '@/lib/store/app-store'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
-import { Favorite, Organization } from '@/lib/store/app-store'
-import { DashboardInitializer } from '@/components/dashboard/dashboard-initializer'
-import { OrganizationSelectionModal } from '@/components/dashboard/organization-selection-modal'
 import { RemovalWatcher } from '@/components/organization/removal-watcher'
+import { clearOrganizationCookie } from '@/lib/actions/organization-cookie'
 
 interface DashboardShellProps {
     children: React.ReactNode
@@ -20,50 +19,42 @@ interface DashboardShellProps {
 
 export function DashboardShell({ children, favorites, organizations, currentOrgId }: DashboardShellProps) {
     const [searchOpen, setSearchOpen] = useState(false)
-    const { sidebarOpen, setSidebarOpen } = useAppStore()
+    const { sidebarOpen, setSidebarOpen, setCurrentOrganization, setFavorites } = useAppStore()
+    const pathname = usePathname()
 
-    // Ne plus forcer la sélection d'organisation - l'utilisateur peut utiliser
-    // le mode "Tous mes secrets" sans organisation sélectionnée
-    const showOrgSelection = false
+    const currentOrg = organizations.find((o) => o.id === currentOrgId)
+    // Cookie pointant vers une organisation dont on n'est plus membre
+    const staleCookie = !!currentOrgId && !currentOrg
 
-    // Validation du cookie côté client
-    const { setCurrentOrganization } = useAppStore()
+    // Le serveur (cookie) fait foi : le store du navigateur s'aligne dessus
+    useEffect(() => {
+        setCurrentOrganization(currentOrg ?? null)
+    }, [currentOrg, setCurrentOrganization])
 
-    // Si l'ID courant n'est pas dans la liste des organisations valides, on passe en mode personnel
-    if (currentOrgId && organizations.length > 0) {
-        const isValid = organizations.some(o => o.id === currentOrgId)
-        if (!isValid) {
-            console.warn('Invalid Organization ID detected, switching to personal mode...')
-            // On passe en mode "Tous mes secrets" (pas d'org)
-            import('@/lib/actions/organization-cookie')
-                .then(mod => mod.clearOrganizationCookie())
-                .then(() => {
-                    // Force a hard reload to ensure server components re-render with new cookie
-                    window.location.reload()
-                })
+    useEffect(() => {
+        setFavorites(favorites)
+    }, [favorites, setFavorites])
 
-            // On ne rend rien ou un loader en attendant le reload
-            return <div className="flex h-screen items-center justify-center">Redirection...</div>
+    // Referme le menu mobile après une navigation
+    useEffect(() => {
+        setSidebarOpen(false)
+    }, [pathname, setSidebarOpen])
+
+    useEffect(() => {
+        if (staleCookie) {
+            clearOrganizationCookie().then(() => window.location.reload())
         }
+    }, [staleCookie])
+
+    if (staleCookie) {
+        return <div className="flex h-screen items-center justify-center">Redirection...</div>
     }
 
-    const currentOrg = organizations.find(o => o.id === currentOrgId)
-
     return (
-        <div className="flex h-screen overflow-hidden bg-background">
-            <DashboardInitializer />
-
-            {currentOrgId && currentOrg && (
-                <RemovalWatcher
-                    organizationId={currentOrgId}
-                    organizationName={currentOrg.name}
-                />
+        <div className="flex h-dvh overflow-hidden bg-background">
+            {currentOrg && (
+                <RemovalWatcher organizationId={currentOrg.id} organizationName={currentOrg.name} />
             )}
-
-            <OrganizationSelectionModal
-                organizations={organizations}
-                isOpen={showOrgSelection}
-            />
 
             {/* Desktop Sidebar */}
             <aside className="hidden md:block">
@@ -79,10 +70,10 @@ export function DashboardShell({ children, favorites, organizations, currentOrgI
             </Sheet>
 
             {/* Main content */}
-            <div className="flex flex-1 flex-col overflow-hidden">
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
                 <Topbar onOpenSearch={() => setSearchOpen(true)} />
 
-                <main className="flex-1 overflow-y-auto p-6">
+                <main className="flex-1 overflow-y-auto p-4 md:p-6">
                     {children}
                 </main>
             </div>

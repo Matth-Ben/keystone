@@ -19,6 +19,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { toast } from 'sonner'
 import { updateUserProfile, type UserProfile } from '@/lib/actions/user-actions'
+import { unwrap } from '@/lib/action-result'
 import { AvatarUpload } from './avatar-upload'
 import { useAppStore } from '@/lib/store/app-store'
 
@@ -46,7 +47,7 @@ export function GeneralSettingsForm({ profile }: GeneralSettingsFormProps) {
     async function onSubmit(values: z.infer<typeof profileSchema>) {
         setIsSubmitting(true)
         try {
-            await updateUserProfile(values)
+            await updateUserProfile(values).then(unwrap)
 
             // Update local store immediately to reflect changes in Topbar
             setUserProfile({
