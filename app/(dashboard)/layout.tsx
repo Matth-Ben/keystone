@@ -1,6 +1,6 @@
 import { getFavorites } from '@/lib/actions/favorites'
 import { getUserOrganizations } from '@/lib/actions/organizations'
-import { getOrganizationCookie } from '@/lib/actions/organization-cookie'
+import { getOrganizationCookie, isPersonalView } from '@/lib/actions/organization-cookie'
 import { DashboardShell } from '@/components/dashboard/dashboard-shell'
 
 export default async function DashboardLayout({
@@ -9,10 +9,11 @@ export default async function DashboardLayout({
     children: React.ReactNode
 }) {
     // Parallel fetching pour perf max
-    const [rawFavorites, organizations, currentOrgId] = await Promise.all([
+    const [rawFavorites, organizations, currentOrgId, personalView] = await Promise.all([
         getFavorites(),
         getUserOrganizations(),
         getOrganizationCookie(),
+        isPersonalView(),
     ])
 
     // Plus de redirection forcée vers onboarding - les utilisateurs peuvent utiliser
@@ -36,6 +37,7 @@ export default async function DashboardLayout({
             favorites={favorites}
             organizations={organizations}
             currentOrgId={currentOrgId}
+            personalView={personalView}
         >
             {children}
         </DashboardShell>

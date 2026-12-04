@@ -397,62 +397,6 @@ async function moveSecretToFolderImpl(secretId: string, folderId: string | null)
 }
 
 /**
- * Reorder folders within an organization
- */
-export async function reorderFolders(...args: Parameters<typeof reorderFoldersImpl>) {
-    return runAction(() => reorderFoldersImpl(...args))
-}
-
-async function reorderFoldersImpl(organizationId: string, folderIds: string[]): Promise<void> {
-    const { role } = await requireOrgRole(organizationId)
-    assertCanWrite(role)
-
-    const adminClient = createAdminClient() as any
-
-    // Update positions in a transaction-like manner
-    const updates = folderIds.map((id, index) =>
-        adminClient
-            .from('secret_folders')
-            .update({ position: index })
-            .eq('id', id)
-            .eq('organization_id', organizationId)
-    )
-
-    await Promise.all(updates)
-
-    revalidatePath('/secrets')
-}
-
-/**
- * Reorder personal folders
- */
-export async function reorderPersonalFolders(...args: Parameters<typeof reorderPersonalFoldersImpl>) {
-    return runAction(() => reorderPersonalFoldersImpl(...args))
-}
-
-async function reorderPersonalFoldersImpl(folderIds: string[]): Promise<void> {
-    const supabase = await createClient() as any
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) throw new UserError('Non authentifié')
-
-    const adminClient = createAdminClient() as any
-
-    // Update positions - only for folders owned by this user with no org
-    const updates = folderIds.map((id, index) =>
-        adminClient
-            .from('secret_folders')
-            .update({ position: index })
-            .eq('id', id)
-            .is('organization_id', null)
-            .eq('created_by', user.id)
-    )
-
-    await Promise.all(updates)
-
-    revalidatePath('/secrets')
-}
-
-/**
  * Move a secret to a client (or remove from client if clientId is null)
  */
 export async function moveSecretToClient(...args: Parameters<typeof moveSecretToClientImpl>) {

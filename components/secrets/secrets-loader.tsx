@@ -1,6 +1,6 @@
-import { getAllSecrets, getAllUserSecrets } from '@/lib/actions/secrets'
-import { getOrganizationCookie } from '@/lib/actions/organization-cookie'
-import { getFolders, getAllUserFolders } from '@/lib/actions/folders'
+import { getAllSecrets, getAllUserSecrets, getPersonalSecrets } from '@/lib/actions/secrets'
+import { getOrganizationCookie, isPersonalView } from '@/lib/actions/organization-cookie'
+import { getFolders, getAllUserFolders, getPersonalFolders } from '@/lib/actions/folders'
 import { getClients, getAllUserClients } from '@/lib/actions/clients'
 import { SecretsPageContent } from '@/components/secrets/secrets-page-content'
 import { getUserOrganizations } from '@/lib/actions/organizations'
@@ -19,6 +19,7 @@ export async function SecretsLoader() {
 
         return (
             <SecretsPageContent
+                key={organizationId}
                 secrets={secretsResult.secrets}
                 folders={foldersResult}
                 clients={clientsResult}
@@ -26,8 +27,21 @@ export async function SecretsLoader() {
                 role={secretsResult.role}
             />
         )
+    } else if (await isPersonalView()) {
+        const [secrets, folders] = await Promise.all([getPersonalSecrets(), getPersonalFolders()])
+
+        return (
+            <SecretsPageContent
+                key="personal"
+                secrets={secrets}
+                folders={folders}
+                clients={[]}
+                organizationId={null}
+                role="admin"
+            />
+        )
     } else {
-        // Mode "Tous mes secrets" : secrets personnels + orgs, dossiers personnels + orgs, clients des orgs
+        // « Tout afficher » : secrets personnels + orgs, dossiers personnels + orgs, clients des orgs
         const [secrets, folders, clients, organizations] = await Promise.all([
             getAllUserSecrets(),
             getAllUserFolders(),
@@ -38,14 +52,20 @@ export async function SecretsLoader() {
             organizations.map((o: { id: string; role: OrgRole }) => [o.id, o.role])
         )
 
+        const orgNames = Object.fromEntries(
+            organizations.map((o: { id: string; name: string }) => [o.id, o.name])
+        )
+
         return (
             <SecretsPageContent
+                key="all"
                 secrets={secrets}
                 folders={folders}
                 clients={clients}
                 organizationId={null}
                 role="admin"
                 rolesByOrg={rolesByOrg}
+                orgNames={orgNames}
             />
         )
     }

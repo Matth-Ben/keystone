@@ -63,6 +63,7 @@ interface UserOrganization {
 import { CreateClientDialog } from '@/components/clients/create-client-dialog'
 import { cn } from '@/lib/utils'
 import { generatePassword } from '@/lib/utils/password'
+import { compareNames } from '@/lib/secret-tree'
 
 const formSchema = z.object({
     organization_id: z.string().optional(),
@@ -101,7 +102,7 @@ export function CreateSecretDialog({
     clientOrganizationId
 }: CreateSecretDialogProps) {
     const isEdit = !!secretToEdit
-    const { currentOrganization } = useAppStore()
+    const { currentOrganization, personalView } = useAppStore()
 
     const [showPassword, setShowPassword] = useState(false)
     const [organizations, setOrganizations] = useState<UserOrganization[]>([])
@@ -165,14 +166,14 @@ export function CreateSecretDialog({
 
     // Charger les organisations si on est en mode "Tous mes secrets"
     useEffect(() => {
-        if (open && !currentOrganization) {
+        if (open && !currentOrganization && !personalView) {
             setLoadingOrganizations(true)
             getUserOrganizations()
                 .then(setOrganizations)
                 .catch(() => toast.error("Erreur lors du chargement des organisations"))
                 .finally(() => setLoadingOrganizations(false))
         }
-    }, [open, currentOrganization])
+    }, [open, currentOrganization, personalView])
 
     // Charger les clients selon l'organisation (currentOrganization ou celle sélectionnée dans le formulaire)
     useEffect(() => {
@@ -203,7 +204,9 @@ export function CreateSecretDialog({
     const targetOrgId = secretToEdit
         ? secretToEdit.organization_id
         : clientOrganizationId || currentOrganization?.id || selectedOrgId || null
-    const availableFolders = (folders || []).filter((f) => f.organization_id === targetOrgId)
+    const availableFolders = (folders || [])
+        .filter((f) => f.organization_id === targetOrgId)
+        .sort((a, b) => compareNames(a.name, b.name))
 
     useEffect(() => {
         if (open) {
@@ -286,15 +289,17 @@ export function CreateSecretDialog({
                     <DialogDescription>
                         {currentOrganization
                             ? 'Ajoutez des identifiants ou clés API sécurisés.'
-                            : 'Choisissez une organisation ou créez un secret personnel.'}
+                            : personalView
+                                ? 'Ce secret ne sera visible que par vous.'
+                                : 'Choisissez une organisation ou créez un secret personnel.'}
                     </DialogDescription>
                 </DialogHeader>
 
                 <Form {...form}>
                     <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
 
-                        {/* Sélection de l'organisation si on est en mode "Tous mes secrets" */}
-                        {!currentOrganization && !isEdit && !clientOrganizationId && (
+                        {/* Choix de l'organisation dans « Tout » */}
+                        {!currentOrganization && !personalView && !isEdit && !clientOrganizationId && (
                             <div className="space-y-2">
                                 <FormField
                                     control={form.control}

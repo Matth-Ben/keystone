@@ -38,6 +38,10 @@ interface AppStore {
     currentOrganization: Organization | null
     setCurrentOrganization: (org: Organization | null) => void
 
+    // Espace « Personnel » (reflet du cookie)
+    personalView: boolean
+    setPersonalView: (personalView: boolean) => void
+
     // Favoris
     favorites: Favorite[]
     setFavorites: (favorites: Favorite[]) => void
@@ -66,6 +70,8 @@ export const useAppStore = create<AppStore>()(
             // Organisation
             currentOrganization: null,
             setCurrentOrganization: (org) => set({ currentOrganization: org }),
+            personalView: false,
+            setPersonalView: (personalView) => set({ personalView }),
 
             // Favoris
             favorites: [],

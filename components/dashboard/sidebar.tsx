@@ -23,6 +23,7 @@ interface SidebarProps {
     favorites: Favorite[]
     organizations: Organization[]
     currentOrgId?: string
+    personalView: boolean
 }
 
 type BrowserType = 'chrome' | 'firefox' | 'safari' | 'edge' | 'unknown'
@@ -115,7 +116,7 @@ async function fetchLatestRelease(): Promise<GitHubRelease | null> {
     }
 }
 
-export function Sidebar({ favorites, organizations, currentOrgId }: SidebarProps) {
+export function Sidebar({ favorites, organizations, currentOrgId, personalView }: SidebarProps) {
     const pathname = usePathname()
     const { recents, removeRecent } = useAppStore()
     const [browserInfo, setBrowserInfo] = useState<BrowserInfo>({ type: 'unknown', displayName: 'navigateur' })
@@ -176,6 +177,7 @@ export function Sidebar({ favorites, organizations, currentOrgId }: SidebarProps
                     <OrganizationSwitcher
                         initialOrganizations={organizations}
                         initialOrgId={currentOrgId}
+                        personalView={personalView}
                     />
                 </div>
 

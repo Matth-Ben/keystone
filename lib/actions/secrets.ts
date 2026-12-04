@@ -101,6 +101,26 @@ export async function getAllSecrets(organizationId: string): Promise<{
     return { secrets: data as SecretWithClient[], role }
 }
 
+// Secrets sans organisation, visibles par leur seul créateur
+export async function getPersonalSecrets(): Promise<SecretWithClient[]> {
+    const user = await requireUser()
+    const adminClient = createAdminClient() as any
+
+    const { data, error } = await adminClient
+        .from('secrets')
+        .select(SECRET_COLUMNS)
+        .is('organization_id', null)
+        .eq('created_by', user.id)
+        .is('deleted_at', null)
+
+    if (error) {
+        console.error('Error fetching personal secrets:', error)
+        throw new UserError('Erreur lors du chargement des secrets')
+    }
+
+    return data as SecretWithClient[]
+}
+
 // Récupérer tous les secrets de l'utilisateur (personnels + organisations)
 export async function getAllUserSecrets(): Promise<SecretWithClient[]> {
     const user = await requireUser()

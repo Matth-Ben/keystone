@@ -15,11 +15,12 @@ interface DashboardShellProps {
     favorites: Favorite[]
     organizations: Organization[]
     currentOrgId?: string
+    personalView: boolean
 }
 
-export function DashboardShell({ children, favorites, organizations, currentOrgId }: DashboardShellProps) {
+export function DashboardShell({ children, favorites, organizations, currentOrgId, personalView }: DashboardShellProps) {
     const [searchOpen, setSearchOpen] = useState(false)
-    const { sidebarOpen, setSidebarOpen, setCurrentOrganization, setFavorites } = useAppStore()
+    const { sidebarOpen, setSidebarOpen, setCurrentOrganization, setPersonalView, setFavorites } = useAppStore()
     const pathname = usePathname()
 
     const currentOrg = organizations.find((o) => o.id === currentOrgId)
@@ -30,6 +31,10 @@ export function DashboardShell({ children, favorites, organizations, currentOrgI
     useEffect(() => {
         setCurrentOrganization(currentOrg ?? null)
     }, [currentOrg, setCurrentOrganization])
+
+    useEffect(() => {
+        setPersonalView(personalView)
+    }, [personalView, setPersonalView])
 
     useEffect(() => {
         setFavorites(favorites)
@@ -58,14 +63,14 @@ export function DashboardShell({ children, favorites, organizations, currentOrgI
 
             {/* Desktop Sidebar */}
             <aside className="hidden md:block">
-                <Sidebar favorites={favorites} organizations={organizations} currentOrgId={currentOrgId} />
+                <Sidebar favorites={favorites} organizations={organizations} currentOrgId={currentOrgId} personalView={personalView} />
             </aside>
 
             {/* Mobile Sidebar */}
             <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
                 <SheetContent side="left" className="w-64 p-0">
                     <SheetTitle className="sr-only">Menu de navigation</SheetTitle>
-                    <Sidebar favorites={favorites} organizations={organizations} currentOrgId={currentOrgId} />
+                    <Sidebar favorites={favorites} organizations={organizations} currentOrgId={currentOrgId} personalView={personalView} />
                 </SheetContent>
             </Sheet>
 

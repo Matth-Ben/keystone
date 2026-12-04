@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
-import { Check, ChevronsUpDown, Plus, Sparkles } from 'lucide-react'
+import { Check, ChevronsUpDown, Layers, Lock, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
     Command,
@@ -19,18 +19,20 @@ import {
     PopoverTrigger,
 } from '@/components/ui/popover'
 import type { Organization } from '@/lib/store/app-store'
-import { setOrganizationCookie, clearOrganizationCookie } from '@/lib/actions/organization-cookie'
+import { setOrganizationCookie, setPersonalView, clearOrganizationCookie } from '@/lib/actions/organization-cookie'
 import { CreateOrganizationDialog } from './create-organization-dialog'
 import { toast } from 'sonner'
 
 interface OrganizationSwitcherProps {
     initialOrganizations?: Organization[]
     initialOrgId?: string
+    personalView: boolean
 }
 
 export function OrganizationSwitcher({
     initialOrganizations = [],
-    initialOrgId
+    initialOrgId,
+    personalView
 }: OrganizationSwitcherProps) {
     const [open, setOpen] = useState(false)
     const [createDialogOpen, setCreateDialogOpen] = useState(false)
@@ -58,12 +60,11 @@ export function OrganizationSwitcher({
         router.refresh()
     }
 
-    const handleSelectAllSecrets = async () => {
-        await clearOrganizationCookie()
+    // « Personnel » et « Tout » : aucune organisation active
+    const leaveOrganization = async (select: () => Promise<void>, title: string, description: string) => {
+        await select()
         setOpen(false)
-        toast.success('Mode personnel activé', {
-            description: 'Vous voyez maintenant tous vos secrets',
-        })
+        toast.success(title, { description })
 
         // Rediriger vers /secrets si on est sur une page qui nécessite une organisation
         const needsRedirect = orgRequiredPaths.some(path =>
@@ -77,6 +78,12 @@ export function OrganizationSwitcher({
         }
     }
 
+    const handleSelectPersonal = () =>
+        leaveOrganization(setPersonalView, 'Espace personnel', 'Vous ne voyez que vos secrets personnels')
+
+    const handleSelectAll = () =>
+        leaveOrganization(clearOrganizationCookie, 'Tout afficher', 'Secrets personnels et de vos organisations')
+
     const handleCreateOrganization = () => {
         setOpen(false)
         setCreateDialogOpen(true)
@@ -84,7 +91,7 @@ export function OrganizationSwitcher({
 
 
     // Même sans organisation, on affiche le switcher pour permettre
-    // d'utiliser le mode "Tous mes secrets" et de créer une org si besoin
+    // de choisir son espace et de créer une org si besoin
 
     return (
         <>
@@ -123,10 +130,10 @@ export function OrganizationSwitcher({
                                 </>
                             ) : (
                                 <>
-                                    <div className="flex h-6 w-6 items-center justify-center rounded bg-gradient-to-br from-violet-500 to-purple-600 text-white">
-                                        <Sparkles className="h-3.5 w-3.5" />
+                                    <div className="flex h-6 w-6 items-center justify-center rounded bg-primary/10 text-primary">
+                                        {personalView ? <Lock className="h-3.5 w-3.5" /> : <Layers className="h-3.5 w-3.5" />}
                                     </div>
-                                    <span className="truncate">Tous mes secrets</span>
+                                    <span className="truncate">{personalView ? 'Personnel' : 'Tout'}</span>
                                 </>
                             )}
                         </div>
@@ -135,25 +142,16 @@ export function OrganizationSwitcher({
                 </PopoverTrigger>
                 <PopoverContent className="w-[300px] p-0">
                     <Command>
-                        <CommandInput placeholder="Rechercher une organisation..." />
+                        <CommandInput placeholder="Rechercher un espace..." />
                         <CommandList>
-                            <CommandEmpty>Aucune organisation trouvée.</CommandEmpty>
-                            <CommandGroup>
-                                <CommandItem
-                                    onSelect={handleSelectAllSecrets}
-                                    className="cursor-pointer"
-                                >
-                                    <Check
-                                        className={`mr-2 h-4 w-4 ${!currentOrganization ? 'opacity-100' : 'opacity-0'}`}
-                                    />
-                                    <div className="flex h-5 w-5 items-center justify-center rounded bg-gradient-to-br from-violet-500 to-purple-600 text-white mr-2">
-                                        <Sparkles className="h-3 w-3" />
-                                    </div>
+                            <CommandEmpty>Aucun espace trouvé.</CommandEmpty>
+                            <CommandGroup heading="Mon espace">
+                                <CommandItem onSelect={handleSelectPersonal} className="cursor-pointer">
+                                    <Check className={`mr-2 h-4 w-4 ${personalView ? 'opacity-100' : 'opacity-0'}`} />
+                                    <Lock className="mr-2 h-4 w-4" />
                                     <div className="flex flex-1 items-center justify-between">
-                                        <span>Tous mes secrets</span>
-                                        <span className="text-xs text-muted-foreground">
-                                            Personnel
-                                        </span>
+                                        <span>Personnel</span>
+                                        <span className="text-xs text-muted-foreground">Visible par moi seul</span>
                                     </div>
                                 </CommandItem>
                             </CommandGroup>
@@ -206,6 +204,16 @@ export function OrganizationSwitcher({
                             )}
                             <CommandSeparator />
                             <CommandGroup>
+                                <CommandItem onSelect={handleSelectAll} className="cursor-pointer">
+                                    <Check
+                                        className={`mr-2 h-4 w-4 ${!currentOrganization && !personalView ? 'opacity-100' : 'opacity-0'}`}
+                                    />
+                                    <Layers className="mr-2 h-4 w-4" />
+                                    <div className="flex flex-1 items-center justify-between">
+                                        <span>Tout afficher</span>
+                                        <span className="text-xs text-muted-foreground">Tous les espaces</span>
+                                    </div>
+                                </CommandItem>
                                 <CommandItem onSelect={handleCreateOrganization} className="cursor-pointer">
                                     <Plus className="mr-2 h-4 w-4" />
                                     Créer une organisation
